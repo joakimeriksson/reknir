@@ -5,12 +5,12 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_user_company_ids, verify_company_access
-from app.models.account import Account
 from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.fiscal_year import FiscalYearCreate, FiscalYearResponse, FiscalYearUpdate
+from app.services import fiscal_year_service
 
 router = APIRouter()
 
@@ -201,99 +201,81 @@ def assign_verifications_to_fiscal_year(
     }
 
 
+def _get_accessible_fiscal_year(db: Session, fiscal_year_id: int, current_user: User) -> FiscalYear:
+    fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id).first()
+    if not fiscal_year:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Fiscal year {fiscal_year_id} not found")
+    if fiscal_year.company_id not in get_user_company_ids(current_user, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You don't have access to this fiscal year")
+    return fiscal_year
+
+
 @router.post("/{fiscal_year_id}/copy-chart-of-accounts", status_code=status.HTTP_200_OK)
 def copy_chart_of_accounts(
-    fiscal_year_id: int, source_fiscal_year_id: int | None = None, db: Session = Depends(get_db)
+    fiscal_year_id: int,
+    source_fiscal_year_id: int | None = None,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ):
     """
     Copy chart of accounts from a previous fiscal year to this fiscal year.
     If source_fiscal_year_id is not provided, uses the most recent previous fiscal year.
+    Balance-sheet accounts get the previous year's closing balance as opening balance.
     """
-    # Get target fiscal year
-    target_fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id).first()
-    if not target_fiscal_year:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Fiscal year {fiscal_year_id} not found")
-
-    # Check if target fiscal year already has accounts
-    existing_accounts_count = db.query(Account).filter(Account.fiscal_year_id == fiscal_year_id).count()
-    if existing_accounts_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Target fiscal year already has {existing_accounts_count} accounts. Cannot copy chart of accounts.",
-        )
-
-    # Determine source fiscal year
+    target = _get_accessible_fiscal_year(db, fiscal_year_id, current_user)
+    source = None
     if source_fiscal_year_id:
-        source_fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == source_fiscal_year_id).first()
-        if not source_fiscal_year:
+        source = db.query(FiscalYear).filter(FiscalYear.id == source_fiscal_year_id).first()
+        if not source:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail=f"Source fiscal year {source_fiscal_year_id} not found"
             )
-        if source_fiscal_year.company_id != target_fiscal_year.company_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Source and target fiscal years must belong to the same company",
-            )
-    else:
-        # Find the most recent previous fiscal year for this company
-        source_fiscal_year = (
-            db.query(FiscalYear)
-            .filter(
-                FiscalYear.company_id == target_fiscal_year.company_id,
-                FiscalYear.end_date < target_fiscal_year.start_date,
-            )
-            .order_by(FiscalYear.end_date.desc())
-            .first()
-        )
-
-        if not source_fiscal_year:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="No previous fiscal year found to copy from"
-            )
-
-    # Get all accounts from source fiscal year
-    source_accounts = db.query(Account).filter(Account.fiscal_year_id == source_fiscal_year.id).all()
-
-    if not source_accounts:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Source fiscal year {source_fiscal_year.label} has no accounts to copy",
-        )
-
-    # Copy accounts to target fiscal year
-    from app.models.account import AccountType
-
-    created_accounts = []
-
-    for source_account in source_accounts:
-        # Determine opening balance for the new fiscal year:
-        # - Balance accounts (Asset, Equity/Liability): carry forward current_balance from previous year
-        # - Result accounts (Revenue, Cost): reset to 0
-        is_balance_account = source_account.account_type in [AccountType.ASSET, AccountType.EQUITY_LIABILITY]
-        opening_balance = source_account.current_balance if is_balance_account else 0
-
-        new_account = Account(
-            company_id=target_fiscal_year.company_id,
-            fiscal_year_id=target_fiscal_year.id,
-            account_number=source_account.account_number,
-            name=source_account.name,
-            description=source_account.description,
-            account_type=source_account.account_type,
-            opening_balance=opening_balance,
-            current_balance=opening_balance,  # Current balance starts at opening balance
-            active=source_account.active,  # Preserve active/inactive status
-            is_bas_account=source_account.is_bas_account,
-        )
-        db.add(new_account)
-        created_accounts.append(new_account)
-
+    try:
+        result = fiscal_year_service.copy_chart_of_accounts(db, target, source)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     db.commit()
+    return result
 
+
+@router.get("/{fiscal_year_id}/opening-balance-check")
+def check_opening_balances(
+    fiscal_year_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Accounts whose opening balance (IB) differs from the previous year's closing balance (UB)."""
+    fiscal_year = _get_accessible_fiscal_year(db, fiscal_year_id, current_user)
+    previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
+    if previous is None:
+        return {"previous_fiscal_year_id": None, "differences": []}
+    differences = fiscal_year_service.opening_balance_differences(db, previous, fiscal_year)
     return {
-        "message": f"Successfully copied {len(created_accounts)} accounts from fiscal year {source_fiscal_year.label} to {target_fiscal_year.label}",
-        "source_fiscal_year_id": source_fiscal_year.id,
-        "source_fiscal_year_label": source_fiscal_year.label,
-        "target_fiscal_year_id": target_fiscal_year.id,
-        "target_fiscal_year_label": target_fiscal_year.label,
-        "accounts_copied": len(created_accounts),
+        "previous_fiscal_year_id": previous.id,
+        "previous_fiscal_year_label": previous.label,
+        "differences": [
+            {**d, **{k: float(d[k]) for k in ("opening_balance", "expected", "difference")}} for d in differences
+        ],
     }
+
+
+@router.post("/{fiscal_year_id}/carry-opening-balances")
+def carry_opening_balances(
+    fiscal_year_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Set this year's opening balances from the previous year's closing balances."""
+    fiscal_year = _get_accessible_fiscal_year(db, fiscal_year_id, current_user)
+    if fiscal_year.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Räkenskapsåret {fiscal_year.label} är stängt"
+        )
+    previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
+    if previous is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Det finns inget tidigare räkenskapsår")
+    result = fiscal_year_service.carry_opening_balances(db, previous, fiscal_year)
+    db.commit()
+    return result

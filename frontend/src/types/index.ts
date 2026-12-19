@@ -16,6 +16,11 @@ export enum AccountingBasis {
   CASH = 'cash',
 }
 
+export enum CompanyForm {
+  LIMITED_COMPANY = 'limited_company',
+  SOLE_TRADER = 'sole_trader',
+}
+
 export enum VATReportingPeriod {
   MONTHLY = 'monthly',
   QUARTERLY = 'quarterly',
@@ -38,6 +43,7 @@ export interface Company {
   city?: string
   phone?: string
   email?: string
+  company_form?: CompanyForm | null
   fiscal_year_start: string
   fiscal_year_end: string
   accounting_basis: AccountingBasis

@@ -3,7 +3,8 @@ import { companyApi, fiscalYearApi } from '@/services/api'
 import { authService } from '@/services/authService'
 import { useAuth } from '@/contexts/AuthContext'
 import { CheckCircle, Building2, Calendar, BookOpen, UserPlus } from 'lucide-react'
-import { AccountingBasis, VATReportingPeriod } from '@/types'
+import { AccountingBasis, CompanyForm, VATReportingPeriod } from '@/types'
+import { COMPANY_FORM_LABELS, suggestCompanyForm } from '@/utils/companyForm'
 
 type SetupStep = 'admin-user' | 'company' | 'fiscal-year' | 'chart-of-accounts' | 'complete'
 
@@ -32,6 +33,7 @@ export default function Setup() {
     city: '',
     phone: '',
     email: '',
+    company_form: null as CompanyForm | null,
     accounting_basis: AccountingBasis.ACCRUAL,
     vat_reporting_period: VATReportingPeriod.QUARTERLY,
     is_vat_registered: true,
@@ -395,12 +397,45 @@ export default function Setup() {
                       value = value.slice(0, 6) + '-' + value.slice(6)
                     }
 
-                    setCompanyData({ ...companyData, org_number: value })
+                    // Suggest the company form while none is chosen
+                    const suggested = suggestCompanyForm(value)
+                    setCompanyData({
+                      ...companyData,
+                      org_number: value,
+                      company_form: companyData.company_form ?? suggested,
+                    })
                   }}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent font-mono tracking-wider"
                   placeholder="XXXXXX-XXXX"
                   maxLength={11}
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="setup-company-form">
+                  Bolagsform *
+                </label>
+                <select
+                  id="setup-company-form"
+                  required
+                  value={companyData.company_form ?? ''}
+                  onChange={(e) =>
+                    setCompanyData({
+                      ...companyData,
+                      company_form: e.target.value ? (e.target.value as CompanyForm) : null,
+                    })
+                  }
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500 text-gray-900"
+                >
+                  <option value="">Välj bolagsform</option>
+                  <option value={CompanyForm.LIMITED_COMPANY}>{COMPANY_FORM_LABELS[CompanyForm.LIMITED_COMPANY]}</option>
+                  <option value={CompanyForm.SOLE_TRADER}>{COMPANY_FORM_LABELS[CompanyForm.SOLE_TRADER]}</option>
+                  <option value="partnership" disabled>Handelsbolag (kommer senare)</option>
+                  <option value="economic_association" disabled>Ekonomisk förening (kommer senare)</option>
+                </select>
+                <p className="mt-1 text-xs text-gray-500">
+                  Styr bokslutet och deklarationen: INK2 för aktiebolag, NE-bilaga för enskild firma.
+                </p>
               </div>
 
               {/* VAT Registration */}

@@ -25,6 +25,15 @@ router = APIRouter()
 # Re-exported for callers that import it from here
 SETTLEMENT_ACCOUNTS = vat_report_service.SETTLEMENT_ACCOUNTS
 
+# 8990-8999 (Årets resultat) only carry the year-end entry that moves the result to
+# equity (8999 against 2099 or 2019). They are not a cost: counting them would make
+# a closed year's result zero.
+YEAR_RESULT_FIRST, YEAR_RESULT_LAST = 8990, 8999
+
+
+def is_year_result_account(account_number: int) -> bool:
+    return YEAR_RESULT_FIRST <= account_number <= YEAR_RESULT_LAST
+
 
 def get_fiscal_year_dates(db: Session, company_id: int, fiscal_year_id: int) -> tuple[date, date]:
     """
@@ -295,11 +304,14 @@ async def get_balance_sheet(
     equity = []
     revenue_total = 0.0
     expenses_total = 0.0
+    result_booked_to_equity = 0.0
 
     for account in accounts:
         year_transactions = calculate_account_balance_from_transactions(
             db, account.id, company_id, date_start, date_end
         )
+        if is_year_result_account(account.account_number):
+            result_booked_to_equity += year_transactions
 
         if account.account_type == AccountType.ASSET:
             balance = float(account.opening_balance) + year_transactions
@@ -353,6 +365,9 @@ async def get_balance_sheet(
         "liabilities": {"accounts": liabilities, "total": total_liabilities},
         "equity": {"accounts": equity, "total": total_equity},
         "current_year_result": current_year_result,
+        # Non-zero once the year-end closing has moved the result to 2099/2019: the
+        # result is then among the equity accounts and current_year_result is 0.
+        "result_booked_to_equity": result_booked_to_equity,
         "total_liabilities_and_equity": total_liabilities + total_equity + current_year_result,
         "balanced": abs(total_assets - (total_liabilities + total_equity + current_year_result)) < 0.01,
     }
@@ -398,7 +413,9 @@ async def get_income_statement(
         db.query(Account)
         .filter(
             Account.company_id == company_id,
+            Account.fiscal_year_id == fiscal_year_id,
             Account.active.is_(True),
+            ~Account.account_number.between(YEAR_RESULT_FIRST, YEAR_RESULT_LAST),
             Account.account_type.in_(
                 [
                     AccountType.REVENUE,
@@ -756,10 +773,10 @@ def get_monthly_statistics(
         .all()
     )
 
-    # Get all expense accounts (4000-8999)
+    # Get all expense accounts (4000-8989; 8990-8999 only move the result to equity)
     expense_accounts = (
         db.query(Account)
-        .filter(Account.company_id == company_id, Account.account_number >= 4000, Account.account_number < 9000)
+        .filter(Account.company_id == company_id, Account.account_number >= 4000, Account.account_number < 8990)
         .all()
     )
 

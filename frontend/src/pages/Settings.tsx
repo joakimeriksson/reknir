@@ -7,6 +7,7 @@ import SIE4ImportModal from '@/components/SIE4ImportModal'
 import PeriodLockPanel from '@/components/compliance/PeriodLockPanel'
 import AuditHistory from '@/components/compliance/AuditHistory'
 import CompanyFormFields, { emptyCompanyForm, formatCompanyError } from '@/components/settings/CompanyFormFields'
+import { companyFormLabel } from '@/utils/companyForm'
 import SettingsTabs from '@/components/settings/SettingsTabs'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
@@ -316,6 +317,7 @@ export default function SettingsPage() {
       city: selectedCompany.city || '',
       phone: selectedCompany.phone || '',
       email: selectedCompany.email || '',
+      company_form: selectedCompany.company_form ?? null,
       fiscal_year_start: selectedCompany.fiscal_year_start,
       fiscal_year_end: selectedCompany.fiscal_year_end,
       vat_number: selectedCompany.vat_number || '',
@@ -785,6 +787,19 @@ export default function SettingsPage() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Organisationsnummer</label>
                   <p className="text-gray-900">{selectedCompany.org_number}</p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Bolagsform</label>
+                  {selectedCompany.company_form ? (
+                    <p className="text-gray-900">{companyFormLabel(selectedCompany.company_form)}</p>
+                  ) : (
+                    <p className="flex items-center gap-2 text-gray-900">
+                      Ej vald
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                        Behövs för bokslutet
+                      </span>
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Momsregistrerad</label>

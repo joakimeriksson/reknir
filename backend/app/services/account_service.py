@@ -1,0 +1,145 @@
+"""Accounts per fiscal year: find one by number, or create it from BAS when it is missing.
+
+The BAS chart seeded into a new company has only the most used accounts. The
+year-end closing needs others (2099, 8999, 8910, 2512, 21xx, 17xx, 29xx ...),
+so they are created on demand, with their BAS name and an account type derived
+from the number.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from app.models.account import Account, AccountType
+
+# BAS 2024 names of the accounts the closing and the asset register may create.
+BAS_ACCOUNT_NAMES: dict[int, str] = {
+    1210: "Maskiner och andra tekniska anläggningar",
+    1219: "Ackumulerade avskrivningar på maskiner och andra tekniska anläggningar",
+    1220: "Inventarier och verktyg",
+    1229: "Ackumulerade avskrivningar på inventarier och verktyg",
+    1240: "Bilar och andra transportmedel",
+    1249: "Ackumulerade avskrivningar på bilar och andra transportmedel",
+    1250: "Datorer",
+    1259: "Ackumulerade avskrivningar på datorer",
+    1460: "Lager av handelsvaror",
+    1510: "Kundfordringar",
+    1630: "Avräkning för skatter och avgifter (skattekonto)",
+    1710: "Förutbetalda hyreskostnader",
+    1720: "Förutbetalda leasingavgifter",
+    1730: "Förutbetalda försäkringspremier",
+    1750: "Upplupna hyresintäkter",
+    1790: "Övriga förutbetalda kostnader och upplupna intäkter",
+    2010: "Eget kapital",
+    2011: "Egna varuuttag",
+    2013: "Övriga egna uttag",
+    2017: "Årets kapitaltillskott",
+    2018: "Övriga egna insättningar",
+    2019: "Årets resultat",
+    2081: "Aktiekapital",
+    2091: "Balanserad vinst eller förlust",
+    2098: "Vinst eller förlust från föregående år",
+    2099: "Årets resultat",
+    2440: "Leverantörsskulder",
+    2512: "Beräknad inkomstskatt",
+    2898: "Outtagen vinstutdelning",
+    2920: "Upplupna semesterlöner",
+    2940: "Upplupna lagstadgade sociala och andra avgifter",
+    2970: "Förutbetalda intäkter",
+    2990: "Övriga upplupna kostnader och förutbetalda intäkter",
+    3973: "Vinst vid avyttring av maskiner och inventarier",
+    4960: "Förändring av lager av handelsvaror",
+    7090: "Förändring av semesterlöneskuld",
+    7510: "Arbetsgivaravgifter",
+    7831: "Avskrivningar på maskiner och andra tekniska anläggningar",
+    7832: "Avskrivningar på inventarier och verktyg",
+    7834: "Avskrivningar på bilar och andra transportmedel",
+    7835: "Avskrivningar på datorer",
+    7973: "Förlust vid avyttring av maskiner och inventarier",
+    8811: "Avsättning till periodiseringsfond",
+    8819: "Återföring från periodiseringsfond",
+    8910: "Skatt som belastar årets resultat",
+    8999: "Årets resultat",
+}
+
+# Periodiseringsfonder: one account per tax year, 2120 + the year's last digit
+# (2125 = Periodiseringsfond 2025). A fund lives at most six years, so the digit
+# is unique among the funds a company can have at the same time.
+PERIODISERINGSFOND_BASE = 2120
+
+
+def periodiseringsfond_account(tax_year: int) -> int:
+    return PERIODISERINGSFOND_BASE + tax_year % 10
+
+
+def is_periodiseringsfond_account(account_number: int) -> bool:
+    return 2120 <= account_number <= 2129
+
+
+def account_type_for_number(account_number: int) -> AccountType:
+    """BAS account class from the number. 80xx-83xx are financial income."""
+    if account_number < 2000:
+        return AccountType.ASSET
+    if account_number < 3000:
+        return AccountType.EQUITY_LIABILITY
+    if account_number < 4000:
+        return AccountType.REVENUE
+    if account_number < 5000:
+        return AccountType.COST_GOODS
+    if account_number < 6000:
+        return AccountType.COST_LOCAL
+    if account_number < 7000:
+        return AccountType.COST_OTHER
+    if account_number < 8000:
+        return AccountType.COST_PERSONNEL
+    if account_number < 8400:
+        return AccountType.REVENUE
+    return AccountType.COST_MISC
+
+
+def default_name(account_number: int) -> str:
+    if account_number in BAS_ACCOUNT_NAMES:
+        return BAS_ACCOUNT_NAMES[account_number]
+    if is_periodiseringsfond_account(account_number):
+        return "Periodiseringsfond"
+    return f"Konto {account_number}"
+
+
+def find_account(db: Session, company_id: int, fiscal_year_id: int, account_number: int) -> Account | None:
+    return (
+        db.query(Account)
+        .filter(
+            Account.company_id == company_id,
+            Account.fiscal_year_id == fiscal_year_id,
+            Account.account_number == account_number,
+        )
+        .first()
+    )
+
+
+def ensure_account(
+    db: Session, company_id: int, fiscal_year_id: int, account_number: int, name: str | None = None
+) -> Account:
+    """The account with this number in the fiscal year; created (active, zero balance) if missing.
+
+    An inactive account is re-activated: something is about to be posted on it.
+    """
+    account = find_account(db, company_id, fiscal_year_id, account_number)
+    if account is not None:
+        if not account.active:
+            account.active = True
+        return account
+    account = Account(
+        company_id=company_id,
+        fiscal_year_id=fiscal_year_id,
+        account_number=account_number,
+        name=name or default_name(account_number),
+        account_type=account_type_for_number(account_number),
+        opening_balance=0,
+        current_balance=0,
+        active=True,
+        is_bas_account=account_number in BAS_ACCOUNT_NAMES or is_periodiseringsfond_account(account_number),
+    )
+    db.add(account)
+    db.flush()
+    return account

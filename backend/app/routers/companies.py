@@ -18,7 +18,7 @@ from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.company import CompanyCreate, CompanyResponse, CompanyUpdate
 from app.schemas.compliance import PeriodLockCreate, PeriodLockResponse, PeriodLockStatus
-from app.services import company_service, deadline_service, default_account_service, ledger_service
+from app.services import company_forms, company_service, deadline_service, default_account_service, ledger_service
 from app.services.storage import LOGOS_DIR
 
 router = APIRouter()
@@ -59,8 +59,11 @@ def create_company(
                     detail="Clearingnummer och kontonummer krävs för betalningstyp Bankkonto.",
                 )
 
-    # Create company
-    db_company = Company(**company.model_dump())
+    # Create company. Without a chosen form, use the one the org number makes certain.
+    data = company.model_dump()
+    if data.get("company_form") is None:
+        data["company_form"] = company_forms.suggest_company_form(company.org_number)
+    db_company = Company(**data)
     db.add(db_company)
     db.commit()
     db.refresh(db_company)
