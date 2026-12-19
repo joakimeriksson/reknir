@@ -36,7 +36,7 @@ class Deadline:
     period_start: date | None
     period_end: date | None
     due: date
-    status: str  # open | locked | past
+    status: str  # open | locked | past | done
     days_left: int
 
     def as_dict(self) -> dict:
@@ -188,6 +188,39 @@ def _annual_deadlines(form: CompanyForm | None, fy: FiscalYear) -> list[tuple[st
     return []
 
 
+def annual_deadlines(
+    db: Session, company: Company, fiscal_year: FiscalYear, *, today: date | None = None
+) -> list[Deadline]:
+    """The year's tax return, annual report and annual meeting. A deadline is done
+    once the year-end closing marks it: the return or the report as filed, the
+    meeting by its booked appropriation."""
+    from app.models.year_end_closing import YearEndClosing
+
+    today = today or date.today()
+    form = company_forms.effective_form(company)
+    closing = db.query(YearEndClosing).filter(YearEndClosing.fiscal_year_id == fiscal_year.id).first()
+    out = []
+    for kind, title, due in _annual_deadlines(form, fiscal_year):
+        done = closing is not None and (
+            (kind in ("ink2", "ne") and closing.declaration_filed_on is not None)
+            or (kind == "annual_report" and closing.annual_report_filed_on is not None)
+            or (kind == "annual_meeting" and closing.appropriation_verification_id is not None)
+        )
+        status = "done" if done else ("past" if due < today else "open")
+        out.append(
+            Deadline(
+                kind=kind,
+                title=title,
+                period_start=fiscal_year.start_date,
+                period_end=fiscal_year.end_date,
+                due=due,
+                status=status,
+                days_left=(due - today).days,
+            )
+        )
+    return out
+
+
 # ---------------------------------------------------------------------------
 # public
 # ---------------------------------------------------------------------------
@@ -223,22 +256,9 @@ def upcoming_deadlines(
                 )
             )
 
-    form = company_forms.effective_form(company)
     fiscal_years = db.query(FiscalYear).filter(FiscalYear.company_id == company.id).all()
     for fy in fiscal_years:
-        for kind, title, due in _annual_deadlines(form, fy):
-            status = "locked" if fy.is_closed else ("past" if due < today else "open")
-            items.append(
-                Deadline(
-                    kind=kind,
-                    title=title,
-                    period_start=fy.start_date,
-                    period_end=fy.end_date,
-                    due=due,
-                    status=status,
-                    days_left=(due - today).days,
-                )
-            )
+        items.extend(annual_deadlines(db, company, fy, today=today))
 
     window_start = today - timedelta(days=include_past_days)
     window_end = today + timedelta(days=horizon_days)

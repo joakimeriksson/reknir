@@ -27,6 +27,13 @@ from app.models.invoice import (
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
 from app.models.user import CompanyUser
 from app.models.verification import TransactionLine, Verification
+from app.models.year_end_closing import (
+    YearEndAdjustment,
+    YearEndChecklistItem,
+    YearEndClosing,
+    YearEndClosingEvent,
+    YearEndReconciliation,
+)
 from app.services import attachment_service
 from app.services.storage import AI_UPLOADS_DIR, LOGOS_DIR
 
@@ -61,6 +68,9 @@ def delete_company(db: Session, company: Company) -> dict[str, int]:
     wipe(InvoiceLine, InvoiceLine.invoice_id.in_(sub(Invoice)))
     wipe(Invoice, Invoice.company_id == cid)
     wipe(Expense, Expense.company_id == cid)
+    for child in (YearEndAdjustment, YearEndReconciliation, YearEndChecklistItem, YearEndClosingEvent):
+        wipe(child, child.closing_id.in_(sub(YearEndClosing)))
+    wipe(YearEndClosing, YearEndClosing.company_id == cid)
     wipe(FixedAssetDepreciation, FixedAssetDepreciation.asset_id.in_(sub(FixedAsset)))
     wipe(FixedAsset, FixedAsset.company_id == cid)
     wipe(AttachmentLink, AttachmentLink.attachment_id.in_(sub(Attachment)))

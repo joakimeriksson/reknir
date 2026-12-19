@@ -30,6 +30,7 @@ from app.routers import (
     suppliers,
     system,
     verifications,
+    year_end_closing,
 )
 from app.services.backup_scheduler import backup_scheduler_loop
 from app.services.ledger_service import PeriodLockedError
@@ -97,6 +98,9 @@ app.include_router(attachments.router, prefix="/api/attachments", tags=["attachm
 
 # Fixed asset register (anläggningsregister)
 app.include_router(fixed_assets.router, prefix="/api/fixed-assets", tags=["fixed-assets"])
+
+# Year-end closing (bokslut): /api/fiscal-years/{id}/closing...
+app.include_router(year_end_closing.router, prefix="/api", tags=["year-end-closing"])
 
 # SIE4 import/export and default accounts
 app.include_router(sie4.router)

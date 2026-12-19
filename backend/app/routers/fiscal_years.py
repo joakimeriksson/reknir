@@ -130,6 +130,15 @@ def update_fiscal_year(
 
     # Update fields
     update_data = fiscal_year_update.model_dump(exclude_unset=True)
+    if "is_closed" in update_data and update_data["is_closed"] != fiscal_year.is_closed:
+        from app.models.year_end_closing import ClosingStatus, YearEndClosing
+
+        closing = db.query(YearEndClosing).filter(YearEndClosing.fiscal_year_id == fiscal_year.id).first()
+        if closing is not None and closing.status == ClosingStatus.COMPLETED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Året är stängt genom bokslutet. Använd Öppna igen i bokslutet, så rättas bokslutets poster.",
+            )
     for field, value in update_data.items():
         setattr(fiscal_year, field, value)
 

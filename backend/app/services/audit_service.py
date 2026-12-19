@@ -25,10 +25,12 @@ from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset
 from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
 from app.models.posting_template import PostingTemplate
 from app.models.user import CompanyUser, User
 from app.models.verification import Verification
+from app.models.year_end_closing import YearEndAdjustment, YearEndClosing
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,9 @@ TRACKED = (
     VerificationGapExplanation,
     User,
     CompanyUser,
+    FixedAsset,
+    YearEndClosing,
+    YearEndAdjustment,
 )
 
 
@@ -88,6 +93,8 @@ def _label(target) -> str:
         return f"{target.account_number} {target.name}"
     if isinstance(target, FiscalYear):
         return target.label
+    if isinstance(target, YearEndClosing):
+        return f"bokslut räkenskapsår {target.fiscal_year_id}"
     if isinstance(target, PeriodLock):
         return f"låst t.o.m. {target.locked_through}"
     if isinstance(target, VerificationGapExplanation):

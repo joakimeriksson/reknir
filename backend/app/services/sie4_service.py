@@ -370,6 +370,9 @@ def import_sie4(db: Session, company_id: int, file_content: str, fiscal_year_id:
             db.flush()  # Get the ID
             stats["fiscal_year_created"] = True
 
+    if fiscal_year.is_closed:
+        raise ValueError(f"Räkenskapsåret {fiscal_year.label} är stängt. Öppna det igen innan du importerar.")
+
     stats["fiscal_year_id"] = fiscal_year.id
     fiscal_year_id = fiscal_year.id  # Update variable for use in rest of function
 

@@ -34,12 +34,13 @@ from app.models.account import Account, AccountType
 from app.models.ai_assistant import AISettings, AIUpload, ChatMessage, ChatSession
 from app.models.attachment import Attachment, AttachmentLink, AttachmentRole, AttachmentStatus, EntityType
 from app.models.backup_schedule import BackupSchedule
-from app.models.company import AccountingBasis, Company, PaymentType, VATReportingPeriod
+from app.models.company import AccountingBasis, Company, CompanyForm, PaymentType, VATReportingPeriod
 from app.models.compliance import AuditLog, PeriodLock, VerificationGapExplanation
 from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense, ExpenseStatus
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invoice import (
     Invoice,
     InvoiceLine,
@@ -53,6 +54,13 @@ from app.models.invoice import (
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
 from app.models.user import CompanyUser, User
 from app.models.verification import TransactionLine, Verification
+from app.models.year_end_closing import (
+    YearEndAdjustment,
+    YearEndChecklistItem,
+    YearEndClosing,
+    YearEndClosingEvent,
+    YearEndReconciliation,
+)
 from app.schemas import archive as fmt
 from app.services import audit_service
 from app.services.archive_export_service import AI_UPLOADS_SUBDIR, ATTACHMENTS_SUBDIR, LOGOS_SUBDIR
@@ -90,6 +98,8 @@ class CompanyData:
     attachments: list[fmt.AttachmentRow]
     period_locks: list[fmt.PeriodLockRow] = field(default_factory=list)
     gap_explanations: list[fmt.GapExplanationRow] = field(default_factory=list)
+    fixed_assets: list[fmt.FixedAssetRow] = field(default_factory=list)
+    year_end_closings: list[fmt.YearEndClosingRow] = field(default_factory=list)
     audit_log: list[fmt.AuditLogRow] = field(default_factory=list)
     chat_sessions: list[fmt.ChatSessionRow] = field(default_factory=list)
     ai_uploads: list[fmt.AIUploadRow] = field(default_factory=list)
@@ -267,6 +277,8 @@ def _verify_open_archive(zf: zipfile.ZipFile, zip_path: Path) -> ArchiveData:
             attachments=_parse_jsonl(zf, f"{base}/attachments.jsonl", fmt.AttachmentRow),
             period_locks=_parse_json(zf, f"{base}/period_locks.json", fmt.PeriodLockRow, required=False),
             gap_explanations=_parse_json(zf, f"{base}/gap_explanations.json", fmt.GapExplanationRow, required=False),
+            fixed_assets=_parse_json(zf, f"{base}/fixed_assets.json", fmt.FixedAssetRow, required=False),
+            year_end_closings=_parse_json(zf, f"{base}/year_end_closings.json", fmt.YearEndClosingRow, required=False),
             audit_log=_parse_jsonl(zf, f"{base}/audit_log.jsonl", fmt.AuditLogRow, required=False),
         )
         if manifest.includes_ai:
@@ -348,6 +360,26 @@ def _check_references(data: CompanyData) -> None:
         need(
             g.fiscal_year_id in fy_ids,
             f"gap explanation {g.series}{g.verification_number} references unknown fiscal year",
+        )
+    lock_ids = {p.id for p in data.period_locks}
+    for asset in data.fixed_assets:
+        for ref in (asset.purchase_verification_id, asset.disposal_verification_id):
+            need(ref is None or ref in ver_ids, f"fixed asset {asset.id} references unknown verification {ref}")
+        for dep in asset.depreciations:
+            need(dep.fiscal_year_id in fy_ids, f"fixed asset {asset.id} depreciation references unknown fiscal year")
+            need(
+                dep.verification_id is None or dep.verification_id in ver_ids,
+                f"fixed asset {asset.id} depreciation references unknown verification",
+            )
+    for c in data.year_end_closings:
+        need(c.fiscal_year_id in fy_ids, f"year-end closing {c.id} references unknown fiscal year")
+        refs = c.verification_ids + c.next_year_verification_ids + c.cutoff_verification_ids + c.all_verification_ids
+        refs.append(c.appropriation_verification_id)
+        for ref in refs:
+            need(ref is None or ref in ver_ids, f"year-end closing {c.id} references unknown verification {ref}")
+        need(
+            c.period_lock_id is None or c.period_lock_id in lock_ids,
+            f"year-end closing {c.id} references unknown period lock",
         )
     for i in data.invoices:
         need(i.customer_id in cust_ids, f"invoice {i.invoice_series}{i.invoice_number} references unknown customer")
@@ -609,6 +641,7 @@ def _load_company(
         city=c.city,
         phone=c.phone,
         email=c.email,
+        company_form=_enum(CompanyForm, c.company_form),
         fiscal_year_start=c.fiscal_year_start,
         fiscal_year_end=c.fiscal_year_end,
         accounting_basis=_enum(AccountingBasis, c.accounting_basis),
@@ -976,16 +1009,18 @@ def _load_company(
             company.logo_filename = None
 
     # period locks, gap explanations, processing history
+    lock_map = _IdMap("period lock")
     for p in data.period_locks:
-        db.add(
-            PeriodLock(
-                company_id=company.id,
-                locked_through=p.locked_through,
-                note=p.note,
-                created_by=user_id(p.created_by_email, f"{tag} period lock"),
-                created_at=_naive(p.created_at),
-            )
+        lock = PeriodLock(
+            company_id=company.id,
+            locked_through=p.locked_through,
+            note=p.note,
+            created_by=user_id(p.created_by_email, f"{tag} period lock"),
+            created_at=_naive(p.created_at),
         )
+        db.add(lock)
+        db.flush()
+        lock_map[p.id] = lock.id
     report.bump("period_locks", len(data.period_locks))
     for g in data.gap_explanations:
         db.add(
@@ -1000,6 +1035,113 @@ def _load_company(
             )
         )
     report.bump("gap_explanations", len(data.gap_explanations))
+
+    # fixed asset register
+    asset_map = _IdMap("fixed asset")
+    for a in data.fixed_assets:
+        asset = FixedAsset(
+            company_id=company.id,
+            name=a.name,
+            description=a.description,
+            category=a.category,
+            asset_account=a.asset_account,
+            accumulated_account=a.accumulated_account,
+            expense_account=a.expense_account,
+            acquisition_date=a.acquisition_date,
+            acquisition_cost=a.acquisition_cost,
+            residual_value=a.residual_value,
+            useful_life_months=a.useful_life_months,
+            opening_accumulated_depreciation=a.opening_accumulated_depreciation,
+            opening_accumulated_as_of=a.opening_accumulated_as_of,
+            purchase_verification_id=ver_map.get_optional(a.purchase_verification_id),
+            disposed_date=a.disposed_date,
+            disposal_amount=a.disposal_amount,
+            disposal_verification_id=ver_map.get_optional(a.disposal_verification_id),
+            created_at=_naive(a.created_at),
+        )
+        db.add(asset)
+        db.flush()
+        asset_map[a.id] = asset.id
+        for dep in a.depreciations:
+            db.add(
+                FixedAssetDepreciation(
+                    asset_id=asset.id,
+                    fiscal_year_id=fy_map.get_required(dep.fiscal_year_id),
+                    amount=dep.amount,
+                    verification_id=ver_map.get_optional(dep.verification_id),
+                )
+            )
+    report.bump("fixed_assets", len(data.fixed_assets))
+
+    # year-end closings
+    closing_map = _IdMap("year-end closing")
+    for c in data.year_end_closings:
+
+        def remap(ids: list[int]) -> str | None:
+            mapped = [ver_map.get_required(i) for i in ids]
+            return json.dumps(mapped) if mapped else None
+
+        closing = YearEndClosing(
+            company_id=company.id,
+            fiscal_year_id=fy_map.get_required(c.fiscal_year_id),
+            status=c.status,
+            current_step=c.current_step,
+            series=c.series,
+            pfond_choice=c.pfond_choice,
+            pfond_amount=c.pfond_amount,
+            voluntary_reversals=json.dumps(c.voluntary_reversals) if c.voluntary_reversals else None,
+            non_deductible_override=c.non_deductible_override,
+            tax_free_override=c.tax_free_override,
+            previous_loss_override=c.previous_loss_override,
+            ne_fund_reversal=c.ne_fund_reversal,
+            ne_previous_self_employment_deduction=c.ne_previous_self_employment_deduction,
+            ne_assessed_contributions=c.ne_assessed_contributions,
+            acknowledgements=json.dumps(c.acknowledgements, ensure_ascii=False) if c.acknowledgements else None,
+            verification_ids=remap(c.verification_ids),
+            next_year_verification_ids=remap(c.next_year_verification_ids),
+            cutoff_verification_ids=remap(c.cutoff_verification_ids),
+            all_verification_ids=remap(c.all_verification_ids),
+            period_lock_id=lock_map.get_optional(c.period_lock_id),
+            summary=json.dumps(c.summary, ensure_ascii=False) if c.summary else None,
+            completed_at=_naive(c.completed_at),
+            completed_by=c.completed_by,
+            declaration_filed_on=c.declaration_filed_on,
+            annual_report_filed_on=c.annual_report_filed_on,
+            meeting_date=c.meeting_date,
+            dividend=c.dividend,
+            appropriation_verification_id=ver_map.get_optional(c.appropriation_verification_id),
+            created_at=_naive(c.created_at),
+            updated_at=_naive(c.updated_at),
+        )
+        db.add(closing)
+        db.flush()
+        closing_map[c.id] = closing.id
+        for a in c.adjustments:
+            db.add(
+                YearEndAdjustment(
+                    closing_id=closing.id, **a.model_dump(exclude={"created_at"}), created_at=_naive(a.created_at)
+                )
+            )
+        for r in c.reconciliations:
+            db.add(
+                YearEndReconciliation(
+                    closing_id=closing.id, **r.model_dump(exclude={"updated_at"}), updated_at=_naive(r.updated_at)
+                )
+            )
+        for i in c.checklist_items:
+            db.add(
+                YearEndChecklistItem(
+                    closing_id=closing.id, **i.model_dump(exclude={"updated_at"}), updated_at=_naive(i.updated_at)
+                )
+            )
+        for e in c.events:
+            db.add(
+                YearEndClosingEvent(
+                    closing_id=closing.id, **e.model_dump(exclude={"created_at"}), created_at=_naive(e.created_at)
+                )
+            )
+    report.bump("year_end_closings", len(data.year_end_closings))
+
     id_maps: dict[str, dict] = {
         "verifications": ver_map,
         "invoices": inv_map,
@@ -1007,6 +1149,8 @@ def _load_company(
         "expenses": exp_map,
         "accounts": acc_map,
         "fiscal_years": fy_map,
+        "fixed_assets": asset_map,
+        "year_end_closings": closing_map,
         "customers": cust_map,
         "suppliers": sup_map,
         "companies": {c.id: company.id},

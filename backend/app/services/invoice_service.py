@@ -211,7 +211,10 @@ def create_invoice_payment_verification(
     db.add(debit_line)
     bank_account.current_balance += paid_amount
 
-    if accounting_basis == AccountingBasis.CASH:
+    # Cash method books revenue on payment, unless the invoice is already booked:
+    # the year-end closing books invoices that are unpaid at the end of the year,
+    # and their later payment only clears the receivable.
+    if accounting_basis == AccountingBasis.CASH and invoice.invoice_verification_id is None:
         # Cash method: Credit revenue and VAT accounts (proportionally for partial payments)
         payment_ratio = paid_amount / invoice.total_amount
         vat_by_rate: dict[float, Decimal] = {}
@@ -433,7 +436,8 @@ def create_supplier_invoice_payment_verification(
     db.add(verification)
     db.flush()
 
-    if accounting_basis == AccountingBasis.CASH:
+    # As for customer invoices: one booked in the year-end closing is paid against the payable
+    if accounting_basis == AccountingBasis.CASH and supplier_invoice.invoice_verification_id is None:
         # Cash method: Debit expense and VAT accounts (proportionally for partial payments)
         payment_ratio = paid_amount / supplier_invoice.total_amount
         total_proportional_vat = Decimal("0")
