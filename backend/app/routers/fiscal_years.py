@@ -9,6 +9,7 @@ from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.models.verification import Verification
+from app.models.year_end_closing import ClosingStatus, YearEndClosing
 from app.schemas.fiscal_year import FiscalYearCreate, FiscalYearResponse, FiscalYearUpdate
 from app.services import fiscal_year_service
 
@@ -131,13 +132,22 @@ def update_fiscal_year(
     # Update fields
     update_data = fiscal_year_update.model_dump(exclude_unset=True)
     if "is_closed" in update_data and update_data["is_closed"] != fiscal_year.is_closed:
-        from app.models.year_end_closing import ClosingStatus, YearEndClosing
-
         closing = db.query(YearEndClosing).filter(YearEndClosing.fiscal_year_id == fiscal_year.id).first()
         if closing is not None and closing.status == ClosingStatus.COMPLETED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Året är stängt genom bokslutet. Använd Öppna igen i bokslutet, så rättas bokslutets poster.",
+            )
+        # once the year-end closing manages the year, the flag changes through it so the two stay in step
+        if closing is not None and closing.status == ClosingStatus.CLOSED_ELSEWHERE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Året är markerat som stängt under Bokslut. En administratör öppnar det igen där.",
+            )
+        if closing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bokslutet för året är påbörjat. Slutför det, eller markera året som stängt under Bokslut.",
             )
     for field, value in update_data.items():
         setattr(fiscal_year, field, value)
@@ -160,6 +170,16 @@ def delete_fiscal_year(
     company_ids = get_user_company_ids(current_user, db)
     if fiscal_year.company_id not in company_ids:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You don't have access to this fiscal year")
+
+    closing = db.query(YearEndClosing).filter(YearEndClosing.fiscal_year_id == fiscal_year.id).first()
+    if closing is not None and closing.status == ClosingStatus.COMPLETED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"{fiscal_year.label} är stängt genom bokslutet och kan inte tas bort. "
+                "Öppna det igen under Bokslut först."
+            ),
+        )
 
     # Detach verifications (set fiscal_year_id to NULL)
     db.query(Verification).filter(Verification.fiscal_year_id == fiscal_year_id).update({"fiscal_year_id": None})

@@ -318,6 +318,7 @@ def test_ab_closing_from_checks_to_sru_files(client, auth_headers, db_session, a
     assert (
         client.patch(f"/api/fiscal-years/{fy.id}", json={"is_closed": False}, headers=auth_headers).status_code == 400
     )
+    assert client.delete(f"/api/fiscal-years/{fy.id}", headers=auth_headers).status_code == 400
 
 
 def test_reopen_reverses_everything_and_the_closing_can_be_redone(
@@ -438,7 +439,7 @@ def test_warnings_must_be_acknowledged(client, auth_headers, db_session, ab):
     assert checks["counts"]["warning"] == 0 and checks["counts"]["acknowledged"] == 1
 
 
-def test_previous_year_must_be_closed_or_marked(client, auth_headers, db_session, ab):
+def test_previous_year_must_be_closed_or_marked(client, auth_headers, admin_auth_headers, db_session, ab):
     company, fy = ab
     previous = FiscalYear(
         company_id=company.id, year=2024, label="2024", start_date=date(2024, 1, 1), end_date=date(2024, 12, 31)
@@ -460,6 +461,16 @@ def test_previous_year_must_be_closed_or_marked(client, auth_headers, db_session
     # 2024 has no accounts, so the opening balances of 2025 do not match an empty year
     ib = next(c for c in checks["checks"] if c["code"] == "opening_balances")
     assert ib["severity"] == "blocking" and ib["action"]["type"] == "carry_opening_balances"
+
+    # once the closing manages a year, its closed flag changes only through the closing
+    r = client.patch(f"/api/fiscal-years/{previous.id}", json={"is_closed": False}, headers=auth_headers)
+    assert r.status_code == 400 and "administratör" in r.json()["detail"]
+    r = client.patch(f"/api/fiscal-years/{fy.id}", json={"is_closed": True}, headers=auth_headers)
+    assert r.status_code == 400 and "påbörjat" in r.json()["detail"]
+    r = client.post(_url(previous, "/reopen"), json={"reason": "Bokslutet görs i Reknir"}, headers=admin_auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["overview"]["status"] == "in_progress"
+    assert r.json()["overview"]["fiscal_year"]["is_closed"] is False
 
 
 def test_mandatory_fund_reversal_with_uplift(client, auth_headers, db_session, ab):
