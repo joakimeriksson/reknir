@@ -1878,6 +1878,14 @@ def check_counts(checks: list[Check]) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _json_default(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    return str(value)
+
+
 def _snapshot(plan: Plan, series: str) -> str:
     data = {
         "series": series,
@@ -1891,7 +1899,7 @@ def _snapshot(plan: Plan, series: str) -> str:
         "funds": [f.as_dict() for f in plan.funds],
         "rates": plan.rates.as_dict(),
     }
-    return json.dumps(data, ensure_ascii=False, default=str)
+    return json.dumps(data, ensure_ascii=False, default=_json_default)
 
 
 def complete(
@@ -1921,6 +1929,11 @@ def complete(
         raise ClosingError("Bolagsform saknas")
     series = closing_series(db, closing)
 
+    if any(entry.key == "fund_allocation" for entry in plan.closing_entries):
+        tax_year = fiscal_year.end_date.year
+        account_service.ensure_account(
+            db, company.id, fiscal_year.id, plan.tax["fund_account"], name=f"Periodiseringsfond {tax_year}"
+        )
     closing_ids: list[int] = []
     for entry in plan.closing_entries:
         verification = ledger_service.post_verification(
@@ -2218,6 +2231,12 @@ def _verification_view(v: Verification) -> dict:
     }
 
 
+def _next_label(fiscal_year: FiscalYear) -> str:
+    start = fiscal_year.end_date + timedelta(days=1)
+    end_year = start.year + (0 if start.month == 1 and start.day == 1 else 1)
+    return str(start.year) if end_year == start.year else f"{start.year}/{end_year}"
+
+
 def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: YearEndClosing) -> dict:
     """What will be booked (or, once completed, what was booked) in both years."""
     next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
@@ -2243,6 +2262,11 @@ def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: Y
     plan = build_plan(db, company, fiscal_year, closing)
     series = closing.series or series_for_year(db, company.id, fiscal_year.id)
     names = {n: a.name for n, a in _accounts_by_number(db, fiscal_year).items()}
+    tax_year = fiscal_year.end_date.year
+    for entry in plan.entries:
+        for line in entry.lines:
+            if line.account_number not in names and account_service.is_periodiseringsfond_account(line.account_number):
+                names[line.account_number] = f"Periodiseringsfond {fund_year(line.account_number, tax_year)}"
     first = ledger_service.next_verification_number(db, company.id, series, fiscal_year.id)
     next_series = series_for_year(db, company.id, next_year.id) if next_year else "B"
     next_first = ledger_service.next_verification_number(db, company.id, next_series, next_year.id) if next_year else 1
@@ -2269,7 +2293,7 @@ def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: Y
         "series": series,
         "closing_entries": closing_entries,
         "next_year_entries": view(plan.next_year_entries, next_series, next_first, next_names),
-        "next_year_label": next_year.label if next_year else None,
+        "next_year_label": next_year.label if next_year else _next_label(fiscal_year),
         "next_year_start": next_year.start_date if next_year else fiscal_year.end_date + timedelta(days=1),
         "total": sum((e["amount"] for e in closing_entries), ZERO),
         "final_result": plan.final_result,
@@ -2418,7 +2442,10 @@ def overview(
     profile = company_forms.get_profile(company)
     previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
     previous_closing = get_closing(db, previous) if previous else None
-    deadlines = [d.as_dict() for d in deadline_service.annual_deadlines(db, company, fiscal_year, today=today)]
+    deadlines = [
+        d.as_dict()
+        for d in sorted(deadline_service.annual_deadlines(db, company, fiscal_year, today=today), key=lambda d: d.due)
+    ]
     data = {
         "fiscal_year": {
             "id": fiscal_year.id,
@@ -2472,6 +2499,12 @@ def overview(
         if previous
         else None,
         "deadlines": deadlines,
+        "appropriation_base": _appropriation_base(db, fiscal_year)
+        if closing is not None
+        and closing.status == ClosingStatus.COMPLETED
+        and profile is not None
+        and profile.has_profit_appropriation
+        else None,
         "can_reopen": bool(
             closing
             and closing.status in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
@@ -2482,6 +2515,20 @@ def overview(
         "is_admin": bool(user and user.is_admin),
     }
     return data
+
+
+def _appropriation_base(db: Session, fiscal_year: FiscalYear) -> dict | None:
+    """What the annual meeting decides on, from the next year's balances."""
+    nxt = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+    if nxt is None:
+        return None
+    balances = fiscal_year_service.closing_balances(db, nxt)
+    return {
+        "retained": -balances.get(2091, ZERO),
+        "carried": -balances.get(2098, ZERO),
+        "free_equity": -_sum_range(balances, 2090, 2098),
+        "meeting_year_label": nxt.label,
+    }
 
 
 def summary_for_completion(

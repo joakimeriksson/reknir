@@ -1,5 +1,18 @@
 import axios from 'axios'
 import type {
+  AdjustmentInput,
+  ClosingAdjustments,
+  ClosingChecklistItem,
+  ClosingChecks,
+  ClosingOverview,
+  ClosingPlan,
+  ClosingSummary,
+  ClosingTax,
+  ClosingUpdateInput,
+  CutoffCandidate,
+  Declaration,
+  PlanEntry,
+  YearClosingStatus,
   Company,
   FiscalYear,
   FixedAssetDetail,
@@ -136,6 +149,63 @@ export const fixedAssetApi = {
     api.get<PurchaseCandidate[]>('/fixed-assets/purchase-candidates', {
       params: { company_id: companyId, fiscal_year_id: fiscalYearId },
     }),
+}
+
+// Year-end closing (bokslut)
+const closingUrl = (fiscalYearId: number, path = '') => `/fiscal-years/${fiscalYearId}/closing${path}`
+
+export const yearEndApi = {
+  statuses: (companyId: number) =>
+    api.get<YearClosingStatus[]>('/year-end/closings', { params: { company_id: companyId } }),
+  overview: (fiscalYearId: number) => api.get<ClosingOverview>(closingUrl(fiscalYearId)),
+  start: (fiscalYearId: number) => api.post<ClosingOverview>(closingUrl(fiscalYearId, '/start')),
+  update: (fiscalYearId: number, data: ClosingUpdateInput) =>
+    api.patch<ClosingOverview>(closingUrl(fiscalYearId), data),
+  checks: (fiscalYearId: number) => api.get<ClosingChecks>(closingUrl(fiscalYearId, '/checks')),
+  setReconciliation: (fiscalYearId: number, accountNumber: number, statementBalance: number | null, note?: string) =>
+    api.put(closingUrl(fiscalYearId, `/reconciliations/${accountNumber}`), {
+      statement_balance: statementBalance,
+      note: note ?? null,
+    }),
+  setChecklistItem: (fiscalYearId: number, key: string, status: ClosingChecklistItem['status'], note?: string) =>
+    api.put<ClosingChecklistItem[]>(closingUrl(fiscalYearId, `/checklist/${key}`), { status, note: note ?? null }),
+  acknowledge: (fiscalYearId: number, code: string, note: string) =>
+    api.post(closingUrl(fiscalYearId, '/acknowledgements'), { code, note }),
+  removeAcknowledgement: (fiscalYearId: number, code: string) =>
+    api.delete(closingUrl(fiscalYearId, `/acknowledgements/${code}`)),
+  cashCutoff: (fiscalYearId: number) =>
+    api.get<{ candidates: CutoffCandidate[]; booked: PlanEntry[] }>(closingUrl(fiscalYearId, '/cash-method-cutoff')),
+  bookCashCutoff: (fiscalYearId: number) =>
+    api.post<{ booked: PlanEntry[] }>(closingUrl(fiscalYearId, '/cash-method-cutoff')),
+  adjustments: (fiscalYearId: number) => api.get<ClosingAdjustments>(closingUrl(fiscalYearId, '/adjustments')),
+  createAdjustment: (fiscalYearId: number, data: AdjustmentInput) =>
+    api.post<ClosingAdjustments>(closingUrl(fiscalYearId, '/adjustments'), data),
+  updateAdjustment: (fiscalYearId: number, id: number, data: Partial<AdjustmentInput>) =>
+    api.patch<ClosingAdjustments>(closingUrl(fiscalYearId, `/adjustments/${id}`), data),
+  deleteAdjustment: (fiscalYearId: number, id: number) =>
+    api.delete<ClosingAdjustments>(closingUrl(fiscalYearId, `/adjustments/${id}`)),
+  tax: (fiscalYearId: number) => api.get<ClosingTax>(closingUrl(fiscalYearId, '/tax')),
+  plan: (fiscalYearId: number) => api.get<ClosingPlan>(closingUrl(fiscalYearId, '/plan')),
+  summary: (fiscalYearId: number) => api.get<ClosingSummary>(closingUrl(fiscalYearId, '/summary')),
+  complete: (fiscalYearId: number) =>
+    api.post<{ overview: ClosingOverview; next_fiscal_year_created: boolean }>(closingUrl(fiscalYearId, '/complete'), {
+      confirm: true,
+    }),
+  reopen: (fiscalYearId: number, reason: string) =>
+    api.post<{ overview: ClosingOverview }>(closingUrl(fiscalYearId, '/reopen'), { reason }),
+  appropriation: (fiscalYearId: number, meetingDate: string, dividend: number) =>
+    api.post<{ overview: ClosingOverview; verification: PlanEntry }>(closingUrl(fiscalYearId, '/appropriation'), {
+      meeting_date: meetingDate,
+      dividend,
+    }),
+  setFiled: (fiscalYearId: number, kind: 'declaration' | 'annual_report', filedOn: string | null) =>
+    api.put<ClosingOverview>(closingUrl(fiscalYearId, '/filed'), { kind, filed_on: filedOn }),
+  markClosed: (fiscalYearId: number, note?: string) =>
+    api.post<ClosingOverview>(`/fiscal-years/${fiscalYearId}/mark-closed`, { note: note ?? null }),
+  carryOpeningBalances: (fiscalYearId: number) => api.post(`/fiscal-years/${fiscalYearId}/carry-opening-balances`),
+  declaration: (fiscalYearId: number) => api.get<Declaration>(closingUrl(fiscalYearId, '/declaration')),
+  sruFile: (fiscalYearId: number, which: 'info' | 'blanketter') =>
+    api.get(closingUrl(fiscalYearId, `/declaration/sru/${which}`), { responseType: 'blob' }),
 }
 
 // Fiscal Years

@@ -256,6 +256,10 @@ def test_ab_closing_from_checks_to_sru_files(client, auth_headers, db_session, a
     assert balance["balanced"] and balance["result_booked_to_equity"] == 133130
 
     # the tax return
+    booked_tax = client.get(_url(fy, "/tax"), headers=auth_headers).json()
+    assert booked_tax["booked"] is True and booked_tax["final_result"] == 133130
+    assert booked_tax["tax"]["tax"] == 35749 and booked_tax["tax"]["allocation"] == 57849
+
     decl = client.get(_url(fy, "/declaration"), headers=auth_headers).json()
     assert decl["form"] == "INK2" and decl["preliminary"] is False
     fields = {(b["form"], f["code"]): f["amount"] for b in decl["blocks"] for f in b["fields"]}
@@ -725,7 +729,7 @@ def test_closing_survives_an_archive_roundtrip(client, auth_headers, db_session,
     target.commit()
     closing = target.query(YearEndClosing).one()
     assert closing.status == "completed" and len(closing.get_list("verification_ids")) == 7
-    assert closing.get_summary()["final_result"] == "133130.00"
+    assert closing.get_summary()["final_result"] == 133130
     assert target.query(FixedAsset).count() == 3 and target.query(FixedAssetDepreciation).count() == 3
     imported = {v.id for v in target.query(Verification)}
     assert set(closing.get_list("all_verification_ids")) <= imported

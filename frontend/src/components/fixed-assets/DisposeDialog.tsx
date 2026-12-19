@@ -76,7 +76,7 @@ export default function DisposeDialog({ asset, saving, onSubmit, onClose }: Disp
             </label>
             <div>
               <label className="label" htmlFor="dispose-counter">Betalningen</label>
-              <select id="dispose-counter" value={counter} onChange={(e) => setCounter(Number(e.target.value))} className="input w-full">
+              <select id="dispose-counter" value={counter} onChange={(e) => setCounter(Number(e.target.value))} className="input w-full bg-white">
                 <option value={1930}>Har kommit in på företagskontot (1930)</option>
                 <option value={1510}>Är fakturerad men inte betald (1510)</option>
               </select>

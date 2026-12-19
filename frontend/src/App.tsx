@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom'
-import { Home, FileText, PieChart, Settings, Settings2, Receipt, BookOpen, Users, Wallet, LogOut, User, UserCog, Mail, Package } from 'lucide-react'
+import { Home, FileText, PieChart, Settings, Settings2, Receipt, BookOpen, Users, Wallet, LogOut, User, UserCog, Mail, Package, ClipboardCheck } from 'lucide-react'
 import Dashboard from './pages/Dashboard'
 import Verifications from './pages/Verifications'
 import VerificationDetail from './pages/VerificationDetail'
@@ -12,6 +12,7 @@ import Accounts from './pages/Accounts'
 import AccountLedger from './pages/AccountLedger'
 import Reports from './pages/Reports'
 import FixedAssets from './pages/FixedAssets'
+import YearEndClosing from './pages/YearEndClosing'
 import Expenses from './pages/Expenses'
 import ExpenseDetail from './pages/ExpenseDetail'
 import SettingsPage from './pages/Settings'
@@ -85,6 +86,7 @@ function AppContent() {
     { path: '/accounts', icon: BookOpen, label: 'Kontoplan' },
     { path: '/fixed-assets', icon: Package, label: 'Anläggningar' },
     { path: '/reports', icon: PieChart, label: 'Rapporter' },
+    { path: '/year-end', icon: ClipboardCheck, label: 'Bokslut' },
     { path: '/settings', icon: Settings, label: 'Företagsinställningar' },
   ]
 
@@ -232,6 +234,7 @@ function AppContent() {
               <Route path="/accounts/:accountId/ledger" element={<AccountLedger />} />
               <Route path="/fixed-assets" element={<FixedAssets />} />
               <Route path="/reports" element={<Reports />} />
+              <Route path="/year-end" element={<YearEndClosing />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/system-settings" element={<SystemSettingsPage />} />
               <Route path="/account" element={<AccountPage />} />

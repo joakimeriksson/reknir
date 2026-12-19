@@ -459,18 +459,20 @@ export default function Reports() {
                         </td>
                         <td className="py-2 text-sm text-gray-900">{account.name}</td>
                         <td className="py-2 text-sm text-right font-mono">
-                          {formatCurrency(Math.abs(account.balance))}
+                          {formatCurrency(account.balance)}
                         </td>
                       </tr>
                     ))}
-                    {/* Årets resultat - always show */}
-                    <tr className="border-t border-gray-300">
-                      <td className="py-2 text-sm font-mono text-gray-500"></td>
-                      <td className="py-2 text-sm text-gray-900 font-medium">Årets resultat</td>
-                      <td className="py-2 text-sm text-right font-mono">
-                        {formatCurrency(balanceSheet.current_year_result)}
-                      </td>
-                    </tr>
+                    {/* Årets resultat, unless the year-end closing has already booked it to 2099/2019 */}
+                    {!balanceSheet.result_booked_to_equity && (
+                      <tr className="border-t border-gray-300">
+                        <td className="py-2 text-sm font-mono text-gray-500"></td>
+                        <td className="py-2 text-sm text-gray-900 font-medium">Årets resultat</td>
+                        <td className="py-2 text-sm text-right font-mono">
+                          {formatCurrency(balanceSheet.current_year_result)}
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -488,7 +490,7 @@ export default function Reports() {
                           </td>
                           <td className="py-2 text-sm text-gray-900">{account.name}</td>
                           <td className="py-2 text-sm text-right font-mono">
-                            {formatCurrency(Math.abs(account.balance))}
+                            {formatCurrency(account.balance)}
                           </td>
                         </tr>
                       ))}
