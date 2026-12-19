@@ -893,3 +893,123 @@ export interface AIUpload {
   size_bytes: number
   created_at: string
 }
+
+// =============================================================================
+// Fixed asset register (anläggningsregister)
+// =============================================================================
+
+export interface AssetCategory {
+  key: string
+  label: string
+  asset_account: number
+  accumulated_account: number
+  expense_account: number
+}
+
+export interface FixedAssetYear {
+  fiscal_year_id: number
+  fiscal_year_label: string
+  accumulated_start: number
+  depreciation: number
+  accumulated_end: number
+  book_value_end: number
+  booked: boolean
+  disposed_in_year: boolean
+}
+
+export interface FixedAsset {
+  id: number
+  company_id: number
+  name: string
+  description?: string | null
+  category: string
+  category_label: string
+  asset_account: number
+  accumulated_account: number
+  expense_account: number
+  acquisition_date: string
+  acquisition_cost: number
+  residual_value: number
+  useful_life_months: number
+  opening_accumulated_depreciation: number
+  opening_accumulated_as_of?: string | null
+  purchase_verification_id?: number | null
+  purchase_verification_label?: string | null
+  disposed_date?: string | null
+  disposal_amount?: number | null
+  disposal_verification_id?: number | null
+  has_booked_depreciation: boolean
+  year?: FixedAssetYear | null
+}
+
+export interface FixedAssetPlanRow {
+  label: string
+  start_date: string
+  end_date: string
+  fiscal_year_id?: number | null
+  depreciation: number
+  accumulated: number
+  book_value: number
+  status: 'booked' | 'pending' | 'plan'
+}
+
+export interface FixedAssetDetail extends FixedAsset {
+  plan: FixedAssetPlanRow[]
+}
+
+export interface AssetReconciliationRow {
+  account_number: number
+  name: string
+  kind: 'asset' | 'accumulated'
+  register: number
+  ledger: number
+  difference: number
+}
+
+export interface FixedAssetRegister {
+  fiscal_year_id: number
+  fiscal_year_label: string
+  fiscal_year_end: string
+  assets: FixedAsset[]
+  totals: {
+    acquisition_cost: number
+    depreciation: number
+    accumulated_end: number
+    book_value_end: number
+  }
+  depreciation_booked: boolean
+  reconciliation: AssetReconciliationRow[]
+  reconciled: boolean
+  half_price_base_amount: number
+  categories: AssetCategory[]
+}
+
+export interface PurchaseCandidate {
+  verification_id: number
+  label: string
+  transaction_date: string
+  description: string
+  account_number: number
+  amount: number
+}
+
+export interface FixedAssetInput {
+  company_id: number
+  name: string
+  description?: string | null
+  category: string
+  acquisition_date: string
+  acquisition_cost: number
+  residual_value: number
+  useful_life_months: number
+  opening_accumulated_depreciation: number
+  opening_accumulated_as_of?: string | null
+  purchase_verification_id?: number | null
+}
+
+export interface FixedAssetDisposeInput {
+  disposed_date: string
+  sale_amount: number
+  vat_amount: number
+  counter_account: number
+}

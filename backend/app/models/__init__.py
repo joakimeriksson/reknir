@@ -7,6 +7,7 @@ from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invitation import Invitation
 from app.models.invoice import Invoice, InvoiceLine, SupplierInvoice, SupplierInvoiceLine
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
@@ -36,6 +37,8 @@ __all__ = [
     "SupplierInvoiceLine",
     "DefaultAccount",
     "FiscalYear",
+    "FixedAsset",
+    "FixedAssetDepreciation",
     "Expense",
     "User",
     "CompanyUser",

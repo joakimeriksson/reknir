@@ -14,6 +14,7 @@ from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invitation import Invitation
 from app.models.invoice import (
     Invoice,
@@ -60,6 +61,8 @@ def delete_company(db: Session, company: Company) -> dict[str, int]:
     wipe(InvoiceLine, InvoiceLine.invoice_id.in_(sub(Invoice)))
     wipe(Invoice, Invoice.company_id == cid)
     wipe(Expense, Expense.company_id == cid)
+    wipe(FixedAssetDepreciation, FixedAssetDepreciation.asset_id.in_(sub(FixedAsset)))
+    wipe(FixedAsset, FixedAsset.company_id == cid)
     wipe(AttachmentLink, AttachmentLink.attachment_id.in_(sub(Attachment)))
     wipe(Attachment, Attachment.company_id == cid)
     wipe(TransactionLine, TransactionLine.verification_id.in_(sub(Verification)))

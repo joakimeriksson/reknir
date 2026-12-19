@@ -2,6 +2,11 @@ import axios from 'axios'
 import type {
   Company,
   FiscalYear,
+  FixedAssetDetail,
+  FixedAssetDisposeInput,
+  FixedAssetInput,
+  FixedAssetRegister,
+  PurchaseCandidate,
   Account,
   Verification,
   VerificationListItem,
@@ -115,6 +120,22 @@ export const companyApi = {
   },
   getLogo: (id: number) => api.get(`/companies/${id}/logo`, { responseType: 'blob' }),
   deleteLogo: (id: number) => api.delete<Company>(`/companies/${id}/logo`),
+}
+
+// Fixed asset register (anläggningsregister)
+export const fixedAssetApi = {
+  register: (companyId: number, fiscalYearId: number) =>
+    api.get<FixedAssetRegister>('/fixed-assets/', { params: { company_id: companyId, fiscal_year_id: fiscalYearId } }),
+  get: (id: number) => api.get<FixedAssetDetail>(`/fixed-assets/${id}`),
+  create: (data: FixedAssetInput) => api.post<FixedAssetDetail>('/fixed-assets/', data),
+  update: (id: number, data: Partial<FixedAssetInput>) => api.patch<FixedAssetDetail>(`/fixed-assets/${id}`, data),
+  delete: (id: number) => api.delete(`/fixed-assets/${id}`),
+  dispose: (id: number, data: FixedAssetDisposeInput) =>
+    api.post<FixedAssetDetail>(`/fixed-assets/${id}/dispose`, data),
+  purchaseCandidates: (companyId: number, fiscalYearId: number) =>
+    api.get<PurchaseCandidate[]>('/fixed-assets/purchase-candidates', {
+      params: { company_id: companyId, fiscal_year_id: fiscalYearId },
+    }),
 }
 
 // Fiscal Years

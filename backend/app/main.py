@@ -20,6 +20,7 @@ from app.routers import (
     default_accounts,
     expenses,
     fiscal_years,
+    fixed_assets,
     invitations,
     invoices,
     posting_templates,
@@ -93,6 +94,9 @@ app.include_router(expenses.router, prefix="/api/expenses", tags=["expenses"])
 
 # Attachment management
 app.include_router(attachments.router, prefix="/api/attachments", tags=["attachments"])
+
+# Fixed asset register (anläggningsregister)
+app.include_router(fixed_assets.router, prefix="/api/fixed-assets", tags=["fixed-assets"])
 
 # SIE4 import/export and default accounts
 app.include_router(sie4.router)
