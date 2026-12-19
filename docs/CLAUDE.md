@@ -82,11 +82,12 @@ Under onboarding när ett företag skapas:
 När ett nytt räkenskapsår skapas i Settings:
 1. Användaren skapar räkenskapsåret: `POST /api/fiscal-years/`
 2. **Automatiskt**: Frontend anropar `POST /api/fiscal-years/{new_fy_id}/copy-chart-of-accounts`
-   - Backend hittar automatiskt senaste avslutade räkenskapsåret
+   (`fiscal_year_service.copy_chart_of_accounts`)
+   - Backend tar närmast föregående räkenskapsår (eller `source_fiscal_year_id`); det nya året måste sakna konton
    - Alla konton kopieras från föregående år till det nya året
-   - Varje konto får ett nytt `id` men behåller samma `account_number`
-   - **Balanskonton** (Asset, Equity/Liability): `opening_balance` = föregående års `current_balance`
-   - **Resultatkonton** (Revenue, Cost): `opening_balance = 0` (nollställs inför nytt år)
+   - Varje konto får ett nytt `id` men behåller samma `account_number` och `sru_code`
+   - **Balanskonton** (klass 1–2): `opening_balance` = föregående års UB (IB + allt bokfört under året)
+   - **Resultatkonton** (klass 3–8): `opening_balance = 0` (nollställs inför nytt år)
    - `current_balance` sätts till samma värde som `opening_balance`
    - `active`/`inactive` status bevaras från föregående år
    - `is_bas_account` bevaras
@@ -107,6 +108,12 @@ När ett nytt räkenskapsår skapas i Settings:
   - Konto ID=201, account_number=3001 (Försäljning, Revenue)
     opening_balance=0, current_balance=0  ← Nollställs för nytt år
 ```
+
+**Ingående balanser och bokslut:** bokslutet (avsnitt 15) skapar nästa år om det saknas och sätter dess IB
+från årets UB när året stängs. Om något bokförs i föregående år efter att det nya årets IB satts, visar
+`GET /api/fiscal-years/{id}/opening-balance-check` vilka konton som skiljer sig, och
+`POST /api/fiscal-years/{id}/carry-opening-balances` sätter IB på nytt. `current_balance` ändras lika mycket
+som IB, så det som redan bokförts i det nya året ligger kvar.
 
 #### Kontohantering mellan räkenskapsår
 
@@ -134,6 +141,8 @@ När ett nytt räkenskapsår skapas i Settings:
 - `GET /api/fiscal-years/?company_id={id}` - Lista räkenskapsår
 - `GET /api/fiscal-years/current/by-company/{id}` - Hämta aktuellt räkenskapsår
 - `POST /api/fiscal-years/{id}/copy-chart-of-accounts` - Kopiera kontoplan från föregående år
+- `GET /api/fiscal-years/{id}/opening-balance-check` - Konton där IB skiljer sig från föregående års UB
+- `POST /api/fiscal-years/{id}/carry-opening-balances` - Sätt IB från föregående års UB
 - `POST /api/fiscal-years/{id}/assign-verifications` - Tilldela verifikationer till räkenskapsår
 - `GET /api/accounts/?company_id={id}&fiscal_year_id={fy_id}` - Lista konton för specifikt räkenskapsår
 - `POST /api/companies/{id}/seed-bas?fiscal_year_id={fy_id}` - Importera BAS-kontoplan för specifikt räkenskapsår
@@ -293,6 +302,9 @@ Kredit: 1930 Bankkonto              [Belopp]
 - Balansräkning
 - Resultaträkning
 - Per räkenskapsår
+- Konto 8990–8999 räknas inte med i resultaträkningen. Där bokför bokslutet årets resultat mot eget kapital.
+  Efter bokslutet ligger resultatet på 2099/2019, så balansräkningen lägger inte till det en gång till
+  (`result_booked_to_equity`).
 
 ### 9. SIE4 Import/Export
 - Import av SIE4-filer
@@ -381,6 +393,8 @@ Detta innebär att en mall skapad år 2024 automatiskt fungerar år 2025, förut
 
 ### 12. Företagsinställningar
 - Företagsinformation med automatiskt VAT-nummer
+- Bolagsform (`company_form`: aktiebolag eller enskild firma). Reknir föreslår den utifrån organisationsnumret.
+  Den styr bokslutet, deklarationen och deadlines (`services/company_forms.py`).
 - Logotypuppladdning och visning
 - Flikbaserad navigation (Företag, Konton, Räkenskapsår, Mallar, Import)
 - Initialisering av standardkonton
@@ -409,8 +423,8 @@ Detta innebär att en mall skapad år 2024 automatiskt fungerar år 2025, förut
 - `POST /api/companies/{id}/seed-templates` - Importera standardmallar
 
 **Routes:**
-- `/settings` - Företagsinställningar för valt företag (flikar: Företag, Räkenskapsår med periodlåsning,
-  Konteringsmallar, Import/Export, Bilagor, Historik)
+- `/settings` - Företagsinställningar för valt företag (flikar: Företag, Räkenskapsår med periodlåsning
+  och bokslutsstatus, Konteringsmallar, Import/Export, Bilagor, Historik)
 - `/system-settings` - Systeminställningar, admin (flikar: Företag med nytt företag och import av
   företagsarkiv, Backup, AI-assistent). `POST /api/companies/` kräver admin.
 - `/account` - Mitt konto (profil, lösenord, delad vy); nås via namnet längst ned i sidomenyn
@@ -452,6 +466,145 @@ Skrivverktyg öppnar befintliga formulär (InvoiceForm, VerificationForm, etc.) 
 
 **Routes:**
 - `/system-settings` — Systeminställningar (fliken "AI-assistent", admin)
+
+### 14. Anläggningsregister
+Inventarier, datorer, bilar och maskiner med avskrivningsplan. Koden finns i `services/fixed_asset_service.py`
+och modellerna i `models/fixed_asset.py`.
+
+- Kategorier med BAS-konton (tillgång / ackumulerade avskrivningar / kostnad): inventarier 1220/1229/7832,
+  datorer 1250/1259/7835, bilar 1240/1249/7834, maskiner 1210/1219/7831
+- Linjär avskrivning per månad från anskaffningsmånaden ned till restvärdet. Nyttjandetiden anges i månader
+  (förval 60, alltså fem år som K2 tillåter). Varje år avrundas till hela kronor från det ackumulerade beloppet,
+  så att åren tillsammans blir exakt det avskrivningsbara beloppet.
+- Tillgångar från ett tidigare system: ingående ackumulerad avskrivning per ett datum
+- Avstämning mellan register och huvudbok per kontopar. Inköp på tillgångskonton som inte finns i registret
+  visas som förslag (`purchase-candidates`).
+- Bokslutet bokför årets avskrivning och sparar den per tillgång och år i `fixed_asset_depreciations`.
+  Ekonomiska fält låses när en avskrivning är bokförd, och tillgången kan då inte tas bort.
+- Försäljning eller utrangering bokförs direkt: avskrivning t.o.m. månaden före, tillgången bokas ur,
+  försäljningen bokförs med moms (2611), och vinst går på 3973, förlust på 7973.
+- Inventarier under ett halvt prisbasbelopp får kostnadsföras direkt och behöver inte registreras.
+
+**API Endpoints:**
+- `GET /api/fixed-assets/?company_id=&fiscal_year_id=` - Registret för ett år: tillgångar, årets avskrivning, avstämning
+- `GET /api/fixed-assets/categories` - Kategorier och konton
+- `GET /api/fixed-assets/purchase-candidates?company_id=&fiscal_year_id=` - Inköp som saknas i registret
+- `POST /api/fixed-assets/` - Lägg till tillgång
+- `GET/PATCH/DELETE /api/fixed-assets/{id}` - Hämta, ändra, ta bort
+- `POST /api/fixed-assets/{id}/dispose` - Sälj eller utrangera (bokförs)
+
+**Routes:**
+- `/fixed-assets` - Anläggningar (sidomenyn)
+
+### 15. Bokslut (årsbokslut)
+En guide per räkenskapsår för aktiebolag och enskild firma (`services/year_end_closing_service.py`, modeller i
+`models/year_end_closing.py`). Inget bokförs förrän bokslutet slutförs. Guiden sparar användarens svar, och
+konteringsplanen räknas fram ur huvudboken varje gång den visas.
+
+Bolagsformen är en profil i `company_forms.py`. Profilen anger vilket konto resultatet förs mot, om skatt
+bokförs och vilken deklaration som görs. Koden frågar profilen och jämför aldrig själva bolagsformen. Satser
+per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) finns i `tax_rates.py`.
+
+**Stegen:**
+1. **Kontroll**: kontroller som antingen stoppar bokslutet eller är varningar som ska kvitteras med en
+   kommentar (`run_checks`):
+   - Stoppar: året är inte slut, bolagsform saknas, enskild firma utan kalenderår, föregående år öppet,
+     IB ≠ föregående års UB, oförklarade luckor, verifikationer som inte balanserar, resultatet redan bokfört
+     på 8999, bank- eller kassasaldo som saknas eller avviker från kontoutdraget, kontantmetodens obetalda
+     fakturor inte bokförda, nästa år stängt.
+   - Varningar: moms kvar på 26xx, utkast, reskontran stämmer inte med 1510/2440, negativ kassa, föregående
+     års resultat inte disponerat (2098), registret stämmer inte med huvudboken, skattekontot avviker, skatt
+     redan bokförd på 89xx.
+   - Avstämning av 19xx och skattekontot 1630 (`year_end_reconciliations`) och en checklista med manuella
+     punkter (`year_end_checklist_items`).
+2. **Justeringar**: avskrivningar från anläggningsregistret och periodiseringar:
+   - förutbetalda och upplupna kostnader och intäkter (17xx/29xx), som återförs första dagen nästa år
+   - semesterlöneskuld (2920, med sociala avgifter på 7510/2940)
+   - varulager (1460/4960)
+
+   Semesterlöneskuld och lager anges som saldo, och bara förändringen bokförs. Gränsen för vad som behöver
+   periodiseras (5 000 kr, 7 000 kr från räkenskapsår 2026) visas i steget.
+3. **Skatt och resultat**:
+   - Aktiebolag: skattemässigt resultat (ej avdragsgilla kostnader, skattefria intäkter, underskott från
+     tidigare år, schablonintäkt på periodiseringsfonder), periodiseringsfond (högst 25 %, återförs senast
+     år 6, fonder från 2019–2020 med 104 %) och bolagsskatt 20,6 % på resultatet avrundat nedåt till hela
+     tiotal kronor.
+   - Enskild firma: ingen skatt eller periodiseringsfond bokförs. NE-bilagans skattemässiga justeringar
+     räknas fram här (periodiseringsfond högst 30 %, schablonavdrag för egenavgifter 25 %).
+4. **Granska**: verifikationerna som bokförs och det som händer första dagen nästa år.
+5. **Slutför**: allt i en enda transaktion, se nedan.
+
+**När bokslutet slutförs** (`complete`) bokförs detta, daterat årets sista dag i serie B. Används B redan
+i året till annat, till exempel efter en import, väljs nästa lediga bokstav.
+1. Avskrivningar (78xx / 12x9)
+2. Periodiseringar, semesterlöneskuld och lager
+3. Aktiebolag: återföring av periodiseringsfonder (21xx / 8819), årets avsättning (8811 / 21xx) och
+   bolagsskatt (8910 / 2512)
+4. Årets resultat: 8999 mot 2099 (aktiebolag) eller 2019 (enskild firma)
+
+Sedan händer följande:
+- Året stängs (`is_closed`), alla verifikationer låses och perioden låses t.o.m. sista dagen.
+- Nästa år skapas om det saknas, och dess IB sätts från årets UB.
+- Första dagen nästa år återförs periodiseringarna och resultatet förs om: 2099 → 2098 (aktiebolag) eller
+  2011–2019 → 2010 (enskild firma).
+- Till sist kontrolleras att nästa års IB är lika med årets UB.
+
+**Kontantmetoden:** obetalda kund- och leverantörsfakturor bokförs per faktura på årets sista dag. Det görs
+med en åtgärd i steg 1. Momsen hör till årets sista momsperiod, så det ska göras före den sista
+momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 1510/2440, eftersom fakturan redan
+är bokförd.
+
+**Efter bokslutet:**
+- Deklarationsunderlag (`declaration_service.py`):
+  - Aktiebolag: INK2 (1.1/1.2), INK2R (från BAS-kontona) och INK2S (från skatteberäkningen).
+  - Enskild firma: NE (R1–R48, B1–B16). Fältkoderna kommer från Skatteverkets fältnamnstabeller.
+- SRU-filer (`sru_service.py`): INFO.SRU och BLANKETTER.SRU i ISO 8859-1, för Skatteverkets e-tjänst
+  Filöverföring.
+- Deklaration och årsredovisning markeras som inlämnade. Då blir deadlines klara, och året kan inte öppnas
+  igen.
+- Aktiebolag: vinstdisposition efter årsstämman, med D 2098, K 2898 (utdelning) och K 2091 (balanseras i ny
+  räkning).
+- Öppna igen (admin, med motivering): bokslutets verifikationer vänds med rättelseverifikationer i båda åren.
+  Periodlåset tas bort och nästa års IB följer med. Det går inte när deklarationen eller årsredovisningen är
+  markerad som inlämnad, när vinstdispositionen är bokförd eller när nästa år är stängt.
+- Om bokslutet gjorts i ett annat program (t.ex. ett importerat år) markeras året som stängt med `mark-closed`.
+- Stängda år är skrivskyddade. Verifikationer, konton och SIE4-import vägras. När bokslutet hanterar ett år
+  ändras `is_closed` bara genom bokslutet, och ett år med slutfört bokslut kan inte tas bort.
+
+**API Endpoints:**
+- `GET /api/year-end/closings?company_id=` - Bokslutsstatus per räkenskapsår
+- `GET /api/fiscal-years/{id}/closing` - Översikt: status, steg, profil, deadlines
+- `POST /api/fiscal-years/{id}/closing/start` - Starta bokslutet
+- `PATCH /api/fiscal-years/{id}/closing` - Spara svar (steg, periodiseringsfond, skattejusteringar, NE-uppgifter)
+- `GET /api/fiscal-years/{id}/closing/checks` - Kontroller, avstämning och checklista
+- `PUT /api/fiscal-years/{id}/closing/reconciliations/{account_number}` - Saldo enligt kontoutdrag
+- `PUT /api/fiscal-years/{id}/closing/checklist/{key}` - Checklistpunkt (open, done, not_applicable)
+- `POST /api/fiscal-years/{id}/closing/acknowledgements`, `DELETE .../acknowledgements/{code}` - Kvittera varning
+- `GET/POST /api/fiscal-years/{id}/closing/cash-method-cutoff` - Kontantmetodens obetalda fakturor
+- `GET/POST /api/fiscal-years/{id}/closing/adjustments`, `PATCH/DELETE .../adjustments/{adjustment_id}` - Justeringar
+- `GET /api/fiscal-years/{id}/closing/tax` - Skatteberäkning
+- `GET /api/fiscal-years/{id}/closing/plan` - Konteringsplan (det som bokförs)
+- `GET /api/fiscal-years/{id}/closing/summary` - Sammanfattning före slutförandet
+- `POST /api/fiscal-years/{id}/closing/complete` - Slutför (`{"confirm": true}`)
+- `POST /api/fiscal-years/{id}/closing/reopen` - Öppna igen (admin, `{"reason": "..."}`)
+- `POST /api/fiscal-years/{id}/closing/appropriation` - Vinstdisposition (`meeting_date`, `dividend`)
+- `PUT /api/fiscal-years/{id}/closing/filed` - Markera deklaration eller årsredovisning som inlämnad
+- `GET /api/fiscal-years/{id}/closing/declaration` - Deklarationsunderlag
+- `GET /api/fiscal-years/{id}/closing/declaration/sru/{info|blanketter}` - SRU-filer
+- `POST /api/fiscal-years/{id}/mark-closed` - Markera som stängt (bokslutet gjort i ett annat program)
+
+**Routes:**
+- `/year-end` - Bokslut (sidomenyn). Översikten visar ett kort när ett år är slut men inte stängt.
+- `/settings` - Fliken Räkenskapsår visar bokslutsstatus per år, med Gör bokslut, Fortsätt bokslut,
+  Visa bokslut och Markera som stängt.
+
+**Inte med ännu:**
+- K2-årsredovisning
+- expansionsfond och räntefördelning
+- handelsbolag och föreningar
+
+NE-rad R3 (bil- och bostadsförmån) fyller Reknir inte i. Uppgifter som inte finns i bokföringen anges i steg 3:
+återförda periodiseringsfonder (R32), förra årets avdrag för egenavgifter (R40) och påförda egenavgifter (R41).
 
 ## Standardkonfigurationer
 
@@ -561,6 +714,27 @@ Systemet använder default accounts för automatisk bokföring:
 - `generate_invoice_pdf()` - Genererar PDF från faktura med Jinja2-mall och WeasyPrint
 - `save_invoice_pdf()` - Sparar genererad PDF till disk
 
+### `/backend/app/services/year_end_closing_service.py`
+- `run_checks()` - Bokslutets kontroller (stoppar, varning, ok)
+- `build_plan()` - Konteringsplanen: det som bokförs när bokslutet slutförs och första dagen nästa år
+- `complete()` / `reopen()` - Slutför bokslutet, eller öppna året igen
+- `book_cutoff()` - Kontantmetodens obetalda fakturor vid årsskiftet
+- `book_appropriation()` - Vinstdisposition efter årsstämman (aktiebolag)
+
+### `/backend/app/services/fixed_asset_service.py`
+- `plan()` / `register_for_year()` - Avskrivningsplan och registret per räkenskapsår
+- `reconcile()` - Avstämning mellan register och huvudbok
+- `dispose()` - Försäljning eller utrangering
+
+### `/backend/app/services/declaration_service.py` och `sru_service.py`
+- `declaration()` - INK2/INK2R/INK2S (aktiebolag) eller NE (enskild firma) från bokslutet
+- `info_sru()` / `blanketter_sru()` - SRU-filerna
+
+### `/backend/app/services/fiscal_year_service.py`
+- `copy_chart_of_accounts()` - Kopiera kontoplanen till ett nytt år
+- `carry_opening_balances()` - Sätt IB från föregående års UB
+- `ensure_next_fiscal_year()` - Skapa nästa år om det saknas
+
 ## Databasschema
 
 ### Viktiga Tabeller
@@ -579,6 +753,13 @@ Systemet använder default accounts för automatisk bokföring:
 - `default_accounts` - Standardkonton
 - `posting_templates` - Konteringsmallar
 - `posting_template_lines` - Konteringsmallrader
+- `fixed_assets` - Anläggningsregister
+- `fixed_asset_depreciations` - Bokförd avskrivning per tillgång och räkenskapsår
+- `year_end_closings` - Bokslut, ett per räkenskapsår (status, svar, verifikationer, inlämnat)
+- `year_end_adjustments` - Bokslutets justeringar (periodiseringar, lager, semesterlöneskuld)
+- `year_end_reconciliations` - Saldo enligt kontoutdrag per konto
+- `year_end_checklist_items` - Checklistans punkter
+- `year_end_closing_events` - Händelser: startat, slutfört, öppnat igen (med motivering), inlämnat
 - `backup_schedule` - Schemaläggning av automatiska backuper (single-row)
 - `ai_settings` - AI-assistentens konfiguration (single-row)
 - `chat_sessions` - Chattsessioner per användare
@@ -592,6 +773,8 @@ Systemet använder default accounts för automatisk bokföring:
 - `AccountingBasis`: accrual, cash
 - `VATReportingPeriod`: monthly, quarterly, yearly
 - `PaymentType`: bankgiro, plusgiro, bank_account
+- `CompanyForm`: limited_company, sole_trader
+- `ClosingStatus`: in_progress, completed, closed_elsewhere
 
 ## Utveckling
 
@@ -665,6 +848,11 @@ Systemet använder en generell attachment-hantering för alla typer av bilagor:
 - ❌ Kan inte redigera låsta verifikationer
 - ✅ Kan redigera olåsta verifikationer
 
+### Räkenskapsår
+- ❌ I ett stängt år går det inte att bokföra, ändra konton eller importera SIE4
+- ❌ Ett år som stängts genom bokslutet kan bara öppnas igen under Bokslut (admin, med motivering), och inte
+  efter att deklarationen eller årsredovisningen markerats som inlämnad
+
 ## Git Workflow
 
 Alla ändringar görs på feature branches:
@@ -709,7 +897,7 @@ Se [AUTH_SETUP.md](AUTH_SETUP.md) för detaljerad dokumentation.
 - [ ] PDF-export av rapporter
 - [ ] E-postutskick av fakturor
 - [ ] Automatisk momsredovisning
-- [ ] Bokslut och årsbokslut
+- [x] Bokslut och årsbokslut (aktiebolag och enskild firma; K2-årsredovisning återstår)
 - [ ] Integration av konteringsmallar med faktura/utlägg-workflows
 - [ ] Automatisk matchning av banktransaktioner
 

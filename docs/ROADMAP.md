@@ -224,19 +224,23 @@
 
 ### 4.3 Årsbokslut
 - [ ] **Periodavslut**
-  - Låsa perioder
+  - [x] Låsa perioder
   - Avstämningsrutiner
   - Period-checklistor
 
-- [ ] **Årsbokslut**
-  - Avskrivningar
-  - Periodiseringar
-  - Bokslutsdispositioner
+- [x] **Årsbokslut** (guide under Bokslut för aktiebolag och enskild firma)
+  - [x] Avskrivningar (anläggningsregister)
+  - [x] Periodiseringar
+  - [x] Bokslutsdispositioner (periodiseringsfond) och bolagsskatt
+  - [x] Avstämning och checklista per år
+  - [ ] Årsredovisning enligt K2
+  - [ ] Expansionsfond och räntefördelning (enskild firma)
 
 - [ ] **Skattedeklarationer**
+  - [x] Underlag till INK2, INK2R och INK2S (aktiebolag) och NE (enskild firma)
+  - [x] Export till Skatteverket som SRU-filer (Filöverföring)
   - Förenklad eller fullständig deklaration
   - K-rapporter
-  - Export till Skatteverket
 
 ### 4.4 Analyser & BI
 - [ ] **Avancerad analys**
@@ -335,7 +339,7 @@
 - ~~Multi-company~~ ✅ (implementerat)
 - Lön & personal (basic)
 - Budgetering
-- Årsbokslut
+- ~~Årsbokslut~~ ✅ (implementerat)
 
 ---
 
@@ -437,6 +441,6 @@
 
 ---
 
-**Senast uppdaterad:** 2026-11-17
+**Senast uppdaterad:** 2026-12-19
 **Version:** 1.3.5
 **Status:** Funktionell MVP - lämplig för testning och utveckling, ej för produktionsdrift ännu
