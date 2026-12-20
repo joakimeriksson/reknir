@@ -10,10 +10,12 @@ fiscal year in the closing series (normally B):
 
 1. depreciation according to the fixed asset register (78xx / 12x9)
 2. every accrual entered in step 2 (17xx / 29xx, semesterlöneskuld, lager)
-3. aktiebolag: periodiseringsfonder that must (sixth year) or are chosen to be
+3. särskild löneskatt on the year's pension costs (7533 / 2514; a sole trader
+   7533 / 2018, since the tax is the owner's)
+4. aktiebolag: periodiseringsfonder that must (sixth year) or are chosen to be
    reversed (21xx / 8819), the year's allocation (8811 / 21xx), and the income
    tax (8910 / 2512)
-4. the year's result to equity: 8999 against 2099 (AB) or 2019 (enskild firma)
+5. the year's result to equity: 8999 against 2099 (AB) or 2019 (enskild firma)
 
 Then the year is closed and locked, the next year is created if needed, its
 opening balances are set to this year's closing balances, and on its first day
@@ -24,8 +26,10 @@ Rules from Skatteverket / BFL as used here:
 - bolagsskatt 20,6 % of the taxable income rounded down to whole tens of kronor
 - periodiseringsfond at most 25 % (AB) / 30 % (EF) of the surplus before the
   allocation; reversed at the latest the sixth year after; a schablonintäkt of
-  statslåneräntan (at least 0,5 %) times the funds at the start of the year is
-  taxed but never booked; funds from 2019-2020 are reversed at 104 %
+  statslåneräntan (at least 0,5 %) times the funds at the start of the year,
+  adjusted when the year isn't twelve months, is taxed but never booked; the
+  oldest fund is always reversed first, and a fund from a tax year that began
+  before 2019 is taxed at 106 %, 2019-2020 at 104 %
 - a sole trader books no tax and no periodiseringsfond: those are made in the
   NE appendix only
 """
@@ -57,6 +61,8 @@ from app.services import (
     fiscal_year_service,
     fixed_asset_service,
     ledger_service,
+    ne_mapping,
+    tax_accounts,
     tax_rates,
 )
 from app.services.ledger_service import PostingLine
@@ -392,11 +398,23 @@ def fund_year(account_number: int, tax_year: int) -> int | None:
     return None
 
 
-def fund_uplift_rate(year: int | None) -> Decimal:
-    """Funds allocated in 2019-2020 are reversed at 104 % (Skatteverket)."""
-    if year is not None and 2019 <= year <= 2020:
-        return Decimal("0.04")
-    return ZERO
+def fund_tax_year_start(year: int, spans: list[tuple[date, date]], current_end: date) -> tuple[date, bool]:
+    """The first day of the tax year a fund was allocated in, and whether it is certain.
+
+    A fund is named after the year its fiscal year ends in. A year that isn't in
+    Reknir is assumed to follow the current year's layout; that is uncertain when
+    a calendar year would give another uplift.
+    """
+    starts = [start for start, end in spans if end.year == year]
+    if starts:
+        return min(starts), True
+    first_day = current_end + timedelta(days=1)
+    calendar_year = date(year, 1, 1)
+    if (first_day.month, first_day.day) == (1, 1):
+        return calendar_year, True
+    assumed = date(year - 1, first_day.month, first_day.day)
+    same = tax_rates.fund_uplift_rate(assumed) == tax_rates.fund_uplift_rate(calendar_year)
+    return assumed, same
 
 
 @dataclass
@@ -409,6 +427,9 @@ class Fund:
     reverse_by_year: int | None
     mandatory: bool
     reverse: bool = False
+    reversible: bool = True  # this year's own allocation is not
+    uplift_rate: Decimal = ZERO
+    year_start_known: bool = True
 
     def as_dict(self) -> dict:
         return {
@@ -420,12 +441,20 @@ class Fund:
             "reverse_by_year": self.reverse_by_year,
             "mandatory": self.mandatory,
             "reverse": self.reverse,
+            "reversible": self.reversible,
+            "uplift_rate": self.uplift_rate,
         }
 
 
 def existing_funds(
-    opening: dict[int, Decimal], balances: dict[int, Decimal], names: dict[int, str], tax_year: int
+    opening: dict[int, Decimal],
+    balances: dict[int, Decimal],
+    names: dict[int, str],
+    current_end: date,
+    spans: list[tuple[date, date]],
 ) -> list[Fund]:
+    """The company's funds, the oldest first."""
+    tax_year = current_end.year
     funds = []
     for number in sorted(set(opening) | set(balances)):
         if not (2110 <= number <= 2139):
@@ -436,6 +465,10 @@ def existing_funds(
             continue
         year = fund_year(number, tax_year)
         reverse_by = year + 6 if year is not None else None
+        uplift, known = ZERO, True
+        if year is not None:
+            started, known = fund_tax_year_start(year, spans, current_end)
+            uplift = tax_rates.fund_uplift_rate(started)
         funds.append(
             Fund(
                 account_number=number,
@@ -445,46 +478,103 @@ def existing_funds(
                 balance=balance,
                 reverse_by_year=reverse_by,
                 mandatory=reverse_by is not None and reverse_by <= tax_year and balance > 0,
+                reversible=balance > 0 and year != tax_year,
+                uplift_rate=uplift,
+                year_start_known=known,
             )
         )
-    return funds
+    return sorted(funds, key=lambda f: (f.year or 0, f.account_number))
+
+
+def mark_reversals(funds: list[Fund], voluntary: set[int]) -> None:
+    """Decide which funds are reversed: those that must, and the chosen ones.
+
+    "Den äldsta periodiseringsfonden ska alltid återföras först" (Skatteverket),
+    so a chosen fund only counts when every older one is reversed as well.
+    """
+    older_remains = False
+    for fund in funds:
+        if not fund.reversible:
+            continue
+        chosen = fund.account_number in voluntary and not older_remains
+        fund.reverse = fund.mandatory or chosen
+        older_remains = older_remains or not fund.reverse
+
+
+def check_reversal_order(db: Session, fiscal_year: FiscalYear, chosen: list[int]) -> None:
+    accounts = _accounts_by_number(db, fiscal_year)
+    funds = existing_funds(
+        {n: _d(a.opening_balance) for n, a in accounts.items()},
+        fiscal_year_service.closing_balances(db, fiscal_year),
+        {n: a.name for n, a in accounts.items()},
+        fiscal_year.end_date,
+        _fiscal_year_spans(db, fiscal_year.company_id),
+    )
+    mark_reversals(funds, set(chosen))
+    if any(f.account_number in chosen and f.reversible and not f.reverse for f in funds):
+        raise ClosingError("Den äldsta periodiseringsfonden måste återföras först.")
+
+
+def _fiscal_year_spans(db: Session, company_id: int) -> list[tuple[date, date]]:
+    return [
+        (fy.start_date, fy.end_date) for fy in db.query(FiscalYear).filter(FiscalYear.company_id == company_id).all()
+    ]
 
 
 # ---------------------------------------------------------------------------
-# accounts that matter for the tax
+# tax adjustments and särskild löneskatt
 # ---------------------------------------------------------------------------
 
-# BAS accounts for costs that are not deductible. An account only counts if its
-# name in the company's chart says so ("ej avdragsgill"), so a chart that uses
-# the number for something else is not misread.
-NON_DEDUCTIBLE_HINT = "ej avdragsgill"
-TAX_FREE_HINT = "skattefri"
+
+def _tax_adjustments(closing: YearEndClosing, accounts: dict[int, Account], balances: dict[int, Decimal]) -> dict:
+    """Costs that are not deductible and income that is not taxable: what the
+    accounts show, less the accounts the user left out, plus what the user added."""
+    excluded = set(closing.get_list("excluded_tax_accounts"))
+    nd_rows = tax_accounts.non_deductible_accounts(accounts, balances, excluded)
+    tf_rows = tax_accounts.tax_free_accounts(accounts, balances, excluded)
+    nd_extra, tf_extra = _d(closing.non_deductible_extra), _d(closing.tax_free_extra)
+    return {
+        "non_deductible": max(tax_accounts.included_sum(nd_rows) + nd_extra, ZERO),
+        "non_deductible_extra": nd_extra,
+        "non_deductible_accounts": nd_rows,
+        "tax_free": max(tax_accounts.included_sum(tf_rows) + tf_extra, ZERO),
+        "tax_free_extra": tf_extra,
+        "tax_free_accounts": tf_rows,
+    }
 
 
-def non_deductible_accounts(accounts: dict[int, Account], balances: dict[int, Decimal]) -> list[dict]:
-    rows = []
-    for number, account in sorted(accounts.items()):
-        if not (4000 <= number <= 8989):
-            continue
-        if NON_DEDUCTIBLE_HINT not in (account.name or "").lower():
-            continue
-        amount = balances.get(number, ZERO)
-        if amount:
-            rows.append({"account_number": number, "name": account.name, "amount": amount})
-    return rows
+# Premiums for tjänstepension, and where särskild löneskatt on them is booked
+PENSION_COST_ACCOUNTS = (7410, 7419)
+BOOKED_PENSION_TAX_ACCOUNTS = (7530, 7532, 7533)
+# Booked month by month in whole kronor, the tax may drift by a few kronor
+PENSION_TAX_TOLERANCE = Decimal("10")
 
 
-def tax_free_accounts(accounts: dict[int, Account], balances: dict[int, Decimal]) -> list[dict]:
-    rows = []
-    for number, account in sorted(accounts.items()):
-        if not (3000 <= number <= 3999 or 8000 <= number <= 8399):
-            continue
-        if TAX_FREE_HINT not in (account.name or "").lower():
-            continue
-        amount = -balances.get(number, ZERO)
-        if amount:
-            rows.append({"account_number": number, "name": account.name, "amount": amount})
-    return rows
+def pension_tax(closing: YearEndClosing, balances: dict[int, Decimal]) -> dict | None:
+    """Särskild löneskatt on the year's pension costs; None when there are none."""
+    detected = max(_sum_range(balances, *PENSION_COST_ACCOUNTS), ZERO)
+    overridden = closing.pension_base_override is not None
+    if not overridden and not any(balances.get(n) for n in range(7400, 7500)):
+        return None
+    base = _d(closing.pension_base_override) if overridden else detected
+    tax = _kr(base * tax_rates.PENSION_TAX_RATE)
+    # a credit, such as a correction of last year's tax, is not this year's tax
+    booked = max(sum((balances.get(n, ZERO) for n in BOOKED_PENSION_TAX_ACCOUNTS), ZERO), ZERO)
+    remaining = tax - booked
+    if remaining < 0 or (booked and remaining <= PENSION_TAX_TOLERANCE):
+        to_book = ZERO
+    else:
+        to_book = _kr(remaining)
+    return {
+        "base": base,
+        "base_auto": detected,
+        "base_overridden": overridden,
+        "rate": tax_rates.PENSION_TAX_RATE,
+        "tax": tax,
+        "booked_before": booked,
+        "to_book": to_book,
+        "overbooked": -remaining if remaining < -PENSION_TAX_TOLERANCE else ZERO,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -624,15 +714,38 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
     adjustments_effect = sum(adjustment_effects.values(), ZERO)
     result_after_adjustments = _result(current, 3000, 8799)
 
-    funds = existing_funds(opening, current, names, tax_year)
+    # 3. särskild löneskatt on pension costs
+    pension = pension_tax(closing, current) if profile is not None else None
+    if pension and pension["to_book"]:
+        label = "Särskild löneskatt på pensionskostnader"
+        lines = [
+            PostingLine(7533, debit=pension["to_book"], description=label),
+            PostingLine(profile.pension_tax_account, credit=pension["to_book"], description=label),
+        ]
+        entries.append(PlannedEntry("pension_tax", label, end, "closing", lines))
+        current = _apply(current, lines)
+    if pension and pension["overbooked"]:
+        notes.append(
+            f"Den bokförda särskilda löneskatten är {pension['overbooked']:.0f} kr högre än 24,26 % av "
+            "pensionskostnaderna. Kontrollera bokföringen, eller ändra underlaget."
+        )
+
+    funds = existing_funds(opening, current, names, end, _fiscal_year_spans(db, company.id))
     tax: dict = {}
 
     if profile is not None and profile.periodiseringsfond_in_books:
-        # 3a. reversals of periodiseringsfonder
-        voluntary = set(closing.get_list("voluntary_reversals"))
+        # 4a. reversals of periodiseringsfonder
+        mark_reversals(funds, set(closing.get_list("voluntary_reversals")))
         uplift = ZERO
         for fund in funds:
-            fund.reverse = fund.balance > 0 and (fund.mandatory or fund.account_number in voluntary)
+            # also what was returned by hand during the year
+            returned = max(fund.opening - fund.balance, ZERO) + (fund.balance if fund.reverse else ZERO)
+            uplift += _kr_down(returned * fund.uplift_rate)
+            if returned and not fund.year_start_known:
+                notes.append(
+                    f"Reknir vet inte när räkenskapsåret för {fund.name} började. Uppräkningen är "
+                    f"{fund.uplift_rate * 100:.0f} %. Kontrollera den mot Skatteverkets sida om periodiseringsfonder."
+                )
             if not fund.reverse:
                 continue
             label = f"Återföring av periodiseringsfond {fund.year}" if fund.year else f"Återföring av {fund.name}"
@@ -644,30 +757,20 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
                 PlannedEntry(f"fund_reversal:{fund.account_number}", label, end, "closing", lines, fund.as_dict())
             )
             current = _apply(current, lines)
-            uplift += _kr_down(fund.balance * fund_uplift_rate(fund.year))
 
-        # 3b. the tax computation
+        # 4b. the tax computation
         dispositions = _result(current, 8800, 8899)
         existing_allocation = _sum_range(current, 8810, 8811)  # booked by hand this year (debit)
         existing_allocation = max(existing_allocation, ZERO)
-        result_before_allocation = result_after_adjustments + dispositions + existing_allocation
+        pension_effect = pension["to_book"] if pension else ZERO
+        result_before_allocation = result_after_adjustments - pension_effect + dispositions + existing_allocation
 
-        nd_rows = non_deductible_accounts(accounts, current)
-        tf_rows = tax_free_accounts(accounts, current)
-        non_deductible = (
-            _d(closing.non_deductible_override)
-            if closing.non_deductible_override is not None
-            else sum((r["amount"] for r in nd_rows), ZERO)
-        )
-        tax_free = (
-            _d(closing.tax_free_override)
-            if closing.tax_free_override is not None
-            else sum((r["amount"] for r in tf_rows), ZERO)
-        )
+        adjustments = _tax_adjustments(closing, accounts, current)
+        non_deductible, tax_free = adjustments["non_deductible"], adjustments["tax_free"]
         loss_auto = previous_loss(db, fiscal_year)
         loss = _d(closing.previous_loss_override) if closing.previous_loss_override is not None else loss_auto
         funds_at_start = sum((f.opening for f in funds), ZERO)
-        schablon = _kr_down(funds_at_start * rates.schablon_rate)
+        schablon = tax_rates.fund_schablon_income(funds_at_start, rates, fiscal_year.start_date, end)
 
         taxable_before_allocation = _kr_down(
             result_before_allocation + non_deductible - tax_free + schablon + uplift - loss
@@ -720,20 +823,15 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             "result_after_adjustments": result_after_adjustments,
             "fund_reversals": _result(current, 8819, 8819),
             "other_dispositions": dispositions + existing_allocation - _result(current, 8819, 8819),
-            "non_deductible": non_deductible,
-            "non_deductible_auto": sum((r["amount"] for r in nd_rows), ZERO),
-            "non_deductible_accounts": nd_rows,
-            "non_deductible_overridden": closing.non_deductible_override is not None,
-            "tax_free": tax_free,
-            "tax_free_auto": sum((r["amount"] for r in tf_rows), ZERO),
-            "tax_free_accounts": tf_rows,
-            "tax_free_overridden": closing.tax_free_override is not None,
+            "pension_tax": pension,
+            **adjustments,
             "previous_loss": loss,
             "previous_loss_auto": loss_auto,
             "previous_loss_overridden": closing.previous_loss_override is not None,
             "funds_at_start": funds_at_start,
             "schablon_rate": rates.schablon_rate,
             "schablon": schablon,
+            "schablon_months": tax_rates.months_in_year(fiscal_year.start_date, end),
             "uplift": uplift,
             "taxable_before_allocation": taxable_before_allocation,
             "max_allocation": max_allocation,
@@ -749,7 +847,7 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             "rates_estimated": rates.estimated,
         }
 
-    # 4. the result to equity
+    # 5. the result to equity
     final_result = _result(current)
     if profile is not None and final_result:
         lines = [
@@ -759,7 +857,7 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
         entries.append(PlannedEntry("result", "Årets resultat", end, "closing", lines))
         current = _apply(current, lines)
 
-    # 5. the next year's first day: move the result (and a sole trader's private accounts)
+    # 6. the next year's first day: move the result (and a sole trader's private accounts)
     if profile is not None:
         first, last = profile.carry_accounts
         carry_lines = []
@@ -780,7 +878,8 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             entries.append(PlannedEntry("carry_result", description, next_start, "next", carry_lines))
 
     if profile is not None and not profile.books_income_tax:
-        tax = ne_computation(db, company, fiscal_year, closing, accounts, current, final_result, rates)
+        tax = ne_computation(db, company, fiscal_year, closing, accounts, current, rates)
+        tax["pension_tax"] = pension
 
     return Plan(
         fiscal_year=fiscal_year,
@@ -808,25 +907,18 @@ def ne_computation(
     closing: YearEndClosing,
     accounts: dict[int, Account],
     balances_after: dict[int, Decimal],
-    booked_result: Decimal,
     rates: tax_rates.TaxRates,
 ) -> dict:
     """The sole trader's tax adjustments for the NE appendix (nothing of it is booked)."""
-    nd_rows = non_deductible_accounts(accounts, balances_after)
-    tf_rows = tax_free_accounts(accounts, balances_after)
-    non_deductible = (
-        _d(closing.non_deductible_override)
-        if closing.non_deductible_override is not None
-        else sum((r["amount"] for r in nd_rows), ZERO)
-    )
-    tax_free = (
-        _d(closing.tax_free_override)
-        if closing.tax_free_override is not None
-        else sum((r["amount"] for r in tf_rows), ZERO)
-    )
-    r12 = _kr_down(booked_result)
-    r13 = _kr_down(non_deductible)
-    r14 = _kr_down(tax_free)
+    adjustments = _tax_adjustments(closing, accounts, balances_after)
+    turnover = -_sum_range(balances_after, 3000, 3799)
+    suggested_simplified = turnover <= tax_rates.SIMPLIFIED_ACCOUNTS_TURNOVER
+    simplified = closing.ne_simplified_accounts if closing.ne_simplified_accounts is not None else suggested_simplified
+    names = {n: a.name for n, a in accounts.items()}
+    # R12 is R11 carried over, so it is the sum of the form's own rows
+    r12 = Decimal(ne_mapping.ne_rows(balances_after, names, company.is_vat_registered, simplified)["R11"])
+    r13 = _kr_down(adjustments["non_deductible"])
+    r14 = _kr_down(adjustments["tax_free"])
     r17 = r12 + r13 - r14
     loss_auto = previous_loss(db, fiscal_year)
     r24 = _kr_down(_d(closing.previous_loss_override) if closing.previous_loss_override is not None else loss_auto)
@@ -870,14 +962,13 @@ def ne_computation(
         }
     return {
         "kind": "NE",
-        "non_deductible": non_deductible,
-        "non_deductible_auto": sum((r["amount"] for r in nd_rows), ZERO),
-        "non_deductible_accounts": nd_rows,
-        "non_deductible_overridden": closing.non_deductible_override is not None,
-        "tax_free": tax_free,
-        "tax_free_auto": sum((r["amount"] for r in tf_rows), ZERO),
-        "tax_free_accounts": tf_rows,
-        "tax_free_overridden": closing.tax_free_override is not None,
+        **adjustments,
+        "simplified_accounts": {
+            "value": simplified,
+            "suggested": suggested_simplified,
+            "turnover": turnover,
+            "limit": tax_rates.SIMPLIFIED_ACCOUNTS_TURNOVER,
+        },
         "previous_loss": r24,
         "previous_loss_auto": loss_auto,
         "previous_loss_overridden": closing.previous_loss_override is not None,
@@ -1057,6 +1148,19 @@ CHECKLIST = [
         None,
     ),
     ("assets_checked", "Inventarierna finns kvar och stämmer med anläggningsregistret", None, "/fixed-assets"),
+    (
+        "impairment_reviewed",
+        "Ingen tillgång har tappat så mycket i värde att den ska skrivas ned",
+        "Till exempel en maskin som är skadad eller inte används längre. Har du inga tillgångar markerar du Ej tillämpligt.",
+        "/fixed-assets",
+    ),
+    (
+        "doubtful_receivables",
+        "Osäkra kundfordringar är bedömda",
+        "Tror du inte att en kund kommer att betala ska fordran skrivas ned. Har du inga obetalda fakturor markerar du "
+        "Ej tillämpligt.",
+        "/invoices",
+    ),
 ]
 CHECKLIST_STATUSES = ("open", "done", "not_applicable")
 
@@ -1679,10 +1783,34 @@ def run_checks(
             add(
                 Check(
                     "manual_tax",
-                    "warning",
+                    "blocking",
                     "Skatt är bokförd i en enskild firma",
                     f"Det finns {_kr_text(booked_tax)} på 89xx. En enskild firma bokför ingen inkomstskatt: egna skatter "
-                    "bokförs som uttag (2012/2013).",
+                    "bokförs som uttag (2012/2013). Rätta bokföringen först, annars blir resultatet i NE-bilagan för lågt.",
+                )
+            )
+    fund_accounts = [n for n in range(8810, 8820) if balances.get(n)]
+    if fund_accounts and profile is not None and not profile.periodiseringsfond_in_books:
+        add(
+            Check(
+                "manual_fund",
+                "blocking",
+                "Periodiseringsfond är bokförd i en enskild firma",
+                f"Det finns belopp på {', '.join(map(str, fund_accounts))}. En enskild firma gör avsättning och återföring "
+                "bara i NE-bilagan. Rätta bokföringen först, annars räknas fonden två gånger.",
+            )
+        )
+
+    # what the tax return needs but Reknir does not do
+    if profile is not None:
+        opening = {n: _d(a.opening_balance) for n, a in _accounts_by_number(db, fiscal_year).items()}
+        for item in tax_accounts.unsupported(profile.tax_return, opening, balances):
+            add(
+                Check(
+                    f"unsupported_{item['code']}",
+                    "warning",
+                    item["title"],
+                    f"Konto {', '.join(map(str, item['accounts']))}. {item['detail']}",
                 )
             )
 

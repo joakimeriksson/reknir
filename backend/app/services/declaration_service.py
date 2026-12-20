@@ -10,7 +10,7 @@ statement (R1-R11), the balance sheet (B1-B16) and the tax adjustments (R12-R48)
 
 Field codes are Skatteverket's (fältnamnstabeller INK2_, INK2R_, INK2S_
 SKV2002-33-01-24-04 and NE_SKV2161-13-02-25-02 in the 2025P4 package). The BAS
-to INK2R coupling follows BAS's kopplingstabell. Amounts are whole kronor with
+to INK2R coupling follows BAS's kopplingstabell; the NE rows are in ne_mapping. Amounts are whole kronor with
 öre dropped; income and cost rows are reported positive (the sign printed on
 the form applies), balance rows with their actual sign. Rows that are zero are
 left out.
@@ -28,7 +28,7 @@ from app.models.account import Account
 from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.year_end_closing import ClosingStatus, YearEndClosing
-from app.services import company_forms, fiscal_year_service, year_end_closing_service
+from app.services import company_forms, fiscal_year_service, ne_mapping, year_end_closing_service
 
 ZERO = Decimal("0")
 
@@ -357,6 +357,7 @@ INK2_FIELDS = {
     for f in [
         Field("7104", "1.1", "Överskott av näringsverksamhet"),
         Field("7114", "1.2", "Underskott av näringsverksamhet"),
+        Field("7132", "1.4", "Underlag för särskild löneskatt på pensionskostnader"),
     ]
 }
 
@@ -382,12 +383,14 @@ def ink2s(tax: dict, final_result: Decimal, booked_tax: Decimal) -> dict[str, in
     return {code: _whole(v) for code, v in fields.items() if _whole(v) != 0}
 
 
-def ink2(ink2s_fields: dict[str, int]) -> dict[str, int]:
+def ink2(ink2s_fields: dict[str, int], pension_base: Decimal = ZERO) -> dict[str, int]:
     out = {}
     if ink2s_fields.get("7670"):
         out["7104"] = ink2s_fields["7670"]
     if ink2s_fields.get("7770"):
         out["7114"] = ink2s_fields["7770"]
+    if _whole(pension_base) > 0:
+        out["7132"] = _whole(pension_base)
     return out
 
 
@@ -442,100 +445,18 @@ NE_FIELDS = {
 NE_ROW_CODES = {f.row: f.code for f in NE_FIELDS.values()}
 
 
-def _ne_balance_field(number: int) -> str | None:
-    if 1000 <= number <= 1099:
-        return "B1"
-    if 1100 <= number <= 1129 or 1150 <= number <= 1199:
-        return "B2"
-    if 1130 <= number <= 1149:
-        return "B3"
-    if 1200 <= number <= 1299:
-        return "B4"
-    if 1300 <= number <= 1399:
-        return "B5"
-    if 1400 <= number <= 1499:
-        return "B6"
-    if 1500 <= number <= 1599:
-        return "B7"
-    if 1600 <= number <= 1899:
-        return "B8"
-    if 1900 <= number <= 1999:
-        return "B9"
-    if 2000 <= number <= 2099:
-        return "B10"
-    if 2100 <= number <= 2199:
-        return "B11"
-    if 2200 <= number <= 2299:
-        return "B12"
-    if 2300 <= number <= 2399 or 2410 <= number <= 2419 or 2480 <= number <= 2489:
-        return "B13"
-    if 2500 <= number <= 2599:
-        return "B14"
-    if 2440 <= number <= 2449:
-        return "B15"
-    if 2400 <= number <= 2999:
-        return "B16"
-    return None
-
-
-def _ne_income_field(number: int, name: str, vat_registered: bool) -> tuple[str, str]:
-    """(field, kind): kind income reports the credit balance, cost the debit balance."""
-    lowered = (name or "").lower()
-    if 3000 <= number <= 3999:
-        if not vat_registered or "momsfri" in lowered or 3980 <= number <= 3989:
-            return "R2", "income"
-        return "R1", "income"
-    if 4000 <= number <= 4999:
-        return "R5", "cost"
-    if 7000 <= number <= 7699:
-        return "R7", "cost"
-    if 7720 <= number <= 7729 or 7820 <= number <= 7829:
-        return "R9", "cost"
-    if 7700 <= number <= 7899:
-        return "R10", "cost"
-    if 8000 <= number <= 8399:
-        return "R4", "income"
-    if 8400 <= number <= 8499:
-        return "R8", "cost"
-    return "R6", "cost"  # 5000-6999, 7900-7999 and the rest
-
-
 def ne(
     balances: dict[int, Decimal],
     accounts: dict[int, Account],
     company: Company,
     ne_values: dict,
+    simplified: bool = True,
 ) -> dict[str, int]:
-    rows: dict[str, Decimal] = {}
-    for number, balance in balances.items():
-        if not balance:
-            continue
-        if number < 3000:
-            field = _ne_balance_field(number)
-            if field is None:
-                continue
-            value = balance if number < 2000 else -balance
-            rows[field] = rows.get(field, ZERO) + value
-        elif number < 8990:
-            name = accounts[number].name if number in accounts else ""
-            field, kind = _ne_income_field(number, name, company.is_vat_registered)
-            value = -balance if kind == "income" else balance
-            rows[field] = rows.get(field, ZERO) + value
-    # an income field that went negative is really a cost, and the other way round
-    for income, cost in (("R4", "R8"),):
-        if rows.get(income, ZERO) < 0:
-            rows[cost] = rows.get(cost, ZERO) - rows.pop(income)
-    income_total = sum((rows.get(r, ZERO) for r in ("R1", "R2", "R3", "R4")), ZERO)
-    cost_total = sum((rows.get(r, ZERO) for r in ("R5", "R6", "R7", "R8", "R9", "R10")), ZERO)
-    rows["R11"] = income_total - cost_total
+    names = {number: account.name for number, account in accounts.items()}
+    rows = ne_mapping.ne_rows(balances, names, company.is_vat_registered, simplified)
     for row in ("R12", "R13", "R14", "R24", "R32", "R34", "R40", "R41", "R43", "R47", "R48"):
-        rows[row] = _d(ne_values.get(row))
-    out = {}
-    for row, value in rows.items():
-        whole = _whole(value)
-        if whole != 0:
-            out[NE_ROW_CODES[row]] = whole
-    return out
+        rows[row] = _whole(_d(ne_values.get(row)))
+    return {NE_ROW_CODES[row]: value for row, value in rows.items() if value}
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +496,7 @@ def declaration(db: Session, company: Company, fiscal_year: FiscalYear, closing:
         booked_tax = sum((v for n, v in balances.items() if 8900 <= n <= 8989), ZERO)
         r = ink2r(balances, final_result)
         s = ink2s(tax, final_result, booked_tax)
-        main = ink2(s)
+        main = ink2(s, _d((tax.get("pension_tax") or {}).get("base")))
         return {
             "form": "INK2",
             "preliminary": preliminary,
@@ -587,7 +508,13 @@ def declaration(db: Session, company: Company, fiscal_year: FiscalYear, closing:
             ],
             "raw": {"INK2": main, "INK2R": r, "INK2S": s},
         }
-    ne_fields = ne(balances, accounts, company, tax.get("ne", {}))
+    simplified = (tax.get("simplified_accounts") or {}).get("value", True)
+    ne_fields = ne(balances, accounts, company, tax.get("ne", {}), simplified)
+    crosses = []
+    if tax.get("contribution_category", {}).get("key") == "passive":
+        crosses.append("7021")  # Jag har bedrivit passiv näringsverksamhet
+    if not simplified:
+        crosses.append("7023")  # Jag har inte tillämpat reglerna om förenklat årsbokslut
     return {
         "form": "NE",
         "preliminary": preliminary,
@@ -596,8 +523,7 @@ def declaration(db: Session, company: Company, fiscal_year: FiscalYear, closing:
             {"form": "NE", "title": "NE – inkomst av näringsverksamhet", "fields": _field_rows(ne_fields, NE_FIELDS)}
         ],
         "raw": {"NE": ne_fields},
-        # 7021 Jag har bedrivit passiv näringsverksamhet (a cross, not an amount)
-        "crosses": ["7021"] if tax.get("contribution_category", {}).get("key") == "passive" else [],
+        "crosses": crosses,  # fields with an X instead of an amount
     }
 
 

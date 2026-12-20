@@ -472,7 +472,8 @@ class CompanyExporter:
                 c,
                 [
                     "id", "fiscal_year_id", "status", "current_step", "series", "pfond_choice", "pfond_amount",
-                    "non_deductible_override", "tax_free_override", "previous_loss_override", "ne_fund_reversal",
+                    "non_deductible_extra", "tax_free_extra", "pension_base_override", "previous_loss_override",
+                    "ne_fund_reversal", "ne_simplified_accounts",
                     "ne_previous_self_employment_deduction", "ne_assessed_contributions", "ne_contribution_category",
                     "period_lock_id",
                     "completed_at", "completed_by", "declaration_filed_on", "annual_report_filed_on",
@@ -483,6 +484,7 @@ class CompanyExporter:
                 fmt.YearEndClosingRow(
                     **d,
                     voluntary_reversals=c.get_list("voluntary_reversals"),
+                    excluded_tax_accounts=c.get_list("excluded_tax_accounts"),
                     acknowledgements=c.get_list("acknowledgements"),
                     verification_ids=c.get_list("verification_ids"),
                     next_year_verification_ids=c.get_list("next_year_verification_ids"),

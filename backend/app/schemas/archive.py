@@ -486,13 +486,16 @@ class YearEndClosingRow(ArchiveModel):
     pfond_choice: str
     pfond_amount: Money | None = None
     voluntary_reversals: list[int] = Field(default_factory=list)
-    non_deductible_override: Money | None = None
-    tax_free_override: Money | None = None
+    non_deductible_extra: Money | None = None
+    tax_free_extra: Money | None = None
+    excluded_tax_accounts: list[int] = Field(default_factory=list)
+    pension_base_override: Money | None = None
     previous_loss_override: Money | None = None
     ne_fund_reversal: Money | None = None
     ne_previous_self_employment_deduction: Money | None = None
     ne_assessed_contributions: Money | None = None
     ne_contribution_category: str | None = None
+    ne_simplified_accounts: bool | None = None
     acknowledgements: list[dict] = Field(default_factory=list)
     verification_ids: list[int] = Field(default_factory=list)
     next_year_verification_ids: list[int] = Field(default_factory=list)

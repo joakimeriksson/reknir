@@ -129,7 +129,10 @@ async def update_closing(
             raise service.ClosingError("Ange beloppet för periodiseringsfonden")
         for key, value in update.items():
             if key == "voluntary_reversals":
-                closing.set_list("voluntary_reversals", value or [])
+                service.check_reversal_order(db, fiscal_year, value or [])
+                closing.set_list(key, value or [])
+            elif key == "excluded_tax_accounts":
+                closing.set_list(key, value or [])
             elif key == "current_step":
                 if closing.status == "in_progress":
                     closing.current_step = value

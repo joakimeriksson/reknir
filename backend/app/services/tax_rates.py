@@ -15,8 +15,9 @@ government's decision on prisbasbeloppet.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_DOWN, Decimal
 
 
@@ -92,6 +93,14 @@ CONTRIBUTION_CATEGORIES: dict[str, ContributionCategory] = {
     ]
 }
 
+# Särskild löneskatt on pension costs for employees ("särskild löneskatt med
+# 24,26 procent på pensionskostnader", Skatteverket)
+PENSION_TAX_RATE = _D("0.2426")
+
+# "Om omsättningen i den enskilda firman normalt uppgår till högst 3 miljoner
+# kronor får firman upprätta ett förenklat årsbokslut" (Skatteverket, SKV 282)
+SIMPLIFIED_ACCOUNTS_TURNOVER = _D("3000000")
+
 # "Du betalar inte egenavgifter om avgiftsunderlaget understiger 1 000 kronor"
 # (Skatteverket). R43 covers the year's contributions, so it is then zero.
 CONTRIBUTION_FLOOR = Decimal("1000")
@@ -116,6 +125,38 @@ def contribution_deduction(surplus: Decimal, category: ContributionCategory) -> 
     if surplus < CONTRIBUTION_FLOOR:
         return Decimal("0")
     return (surplus * category.deduction_rate).quantize(Decimal("1"), rounding=ROUND_DOWN)
+
+
+def fund_uplift_rate(tax_year_start: date) -> Decimal:
+    """How much more than the booked amount a returned periodiseringsfond is taxed at.
+
+    It depends on when the tax year of the allocation began (Skatteverket,
+    "Periodiseringsfond" for aktiebolag): before 2019 106 %, 2019-2020 104 %,
+    later 100 %.
+    """
+    if tax_year_start < date(2019, 1, 1):
+        return Decimal("0.06")
+    if tax_year_start < date(2021, 1, 1):
+        return Decimal("0.04")
+    return Decimal("0")
+
+
+def months_in_year(start: date, end: date) -> Decimal:
+    """The length of a fiscal year in months; a part of a month counts by its days."""
+    next_day = end + timedelta(days=1)
+    months = Decimal((next_day.year - start.year) * 12 + next_day.month - start.month)
+    months += Decimal(next_day.day - 1) / monthrange(next_day.year, next_day.month)[1]
+    return months - Decimal(start.day - 1) / monthrange(start.year, start.month)[1]
+
+
+def fund_schablon_income(funds: Decimal, rates: TaxRates, start: date, end: date) -> Decimal:
+    """Schablonintäkt on the funds at the start of the year, in whole kronor (rounded down).
+
+    "Om beskattningsåret är längre eller kortare än tolv månader ska
+    schablonintäkten justeras i motsvarande mån" (Skatteverket).
+    """
+    income = funds * rates.schablon_rate * months_in_year(start, end) / 12
+    return income.quantize(Decimal("1"), rounding=ROUND_DOWN)
 
 
 def rates_for_year(year: int) -> TaxRates:

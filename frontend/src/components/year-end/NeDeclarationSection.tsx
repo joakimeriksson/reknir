@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react'
 import type { ClosingOverview, ClosingTaxComputation, ClosingUpdateInput } from '@/types'
 import { formatAmount, formatKr, parseAmount } from '@/utils/format'
 import FundChoice from './FundChoice'
+import TaxAdjustmentFields from './TaxAdjustmentFields'
 import { longDate } from './helpers'
 
 interface Props {
@@ -96,6 +97,8 @@ export default function NeDeclarationSection({ overview, tax, onUpdate }: Props)
   const category = tax.contribution_category
   if (!ne || !category) return null
   const overridden = tax.ne_overridden ?? {}
+  const simplified = tax.simplified_accounts
+  const pension = tax.pension_tax
   const carriedFrom = tax.ne_from_previous_closing
   const year = Number(overview.fiscal_year.end_date.slice(0, 4))
   const deadline = overview.deadlines.find((d) => d.kind === 'ne')
@@ -176,6 +179,25 @@ export default function NeDeclarationSection({ overview, tax, onUpdate }: Props)
         </div>
 
         <div className="space-y-4">
+          <div>
+            <h3 className="font-medium text-gray-900">Ur årets bokföring</h3>
+            <p className="text-sm text-gray-600">
+              Reknir hittar kontona själv. Ta bort bocken om ett konto inte ska räknas med.
+            </p>
+          </div>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div>
+              <h4 className="mb-2 text-sm font-medium text-gray-900">Kostnader som inte är avdragsgilla (R13)</h4>
+              <TaxAdjustmentFields kind="non_deductible" tax={tax} onUpdate={onUpdate} />
+            </div>
+            <div>
+              <h4 className="mb-2 text-sm font-medium text-gray-900">Intäkter som inte är skattepliktiga (R14)</h4>
+              <TaxAdjustmentFields kind="tax_free" tax={tax} onUpdate={onUpdate} />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-4">
           <h3 className="font-medium text-gray-900">Årets val</h3>
           <div className="grid gap-6 lg:grid-cols-2">
             <div>
@@ -212,6 +234,38 @@ export default function NeDeclarationSection({ overview, tax, onUpdate }: Props)
                 Reknir påminner inte om fonden när den ska återföras.
               </p>
             </div>
+            {simplified && (
+              <fieldset>
+                <legend className="mb-2 font-medium text-gray-900">Årsbokslut</legend>
+                <div className="space-y-1">
+                  {[
+                    { value: true, label: 'Förenklat årsbokslut' },
+                    { value: false, label: 'Vanligt årsbokslut' },
+                  ].map((o) => (
+                    <label key={o.label} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="ne-simplified"
+                        checked={simplified.value === o.value}
+                        onChange={() =>
+                          onUpdate({ ne_simplified_accounts: o.value === simplified.suggested ? null : o.value })
+                        }
+                      />
+                      {o.label}
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-1 text-sm text-gray-600">
+                  Förenklat får du göra om firman normalt omsätter högst 3 miljoner kronor om året. I år är omsättningen{' '}
+                  {formatKr(simplified.turnover)}. Valet påverkar var skatteskulder hamnar i NE-bilagan.
+                </p>
+                {simplified.value && !simplified.suggested && (
+                  <p className="mt-1 text-sm text-amber-800">
+                    Omsättningen är högre än 3 miljoner i år. Förenklat årsbokslut går bara om det är ett undantag.
+                  </p>
+                )}
+              </fieldset>
+            )}
           </div>
         </div>
       </section>
@@ -266,6 +320,15 @@ export default function NeDeclarationSection({ overview, tax, onUpdate }: Props)
               {formatKr(deficit ? ne.R48 : ne.R47)}.
               {deficit && ' Nästa år drar du av underskottet i ruta R24.'}
             </span>
+          </p>
+        )}
+        {pension && (
+          <p className="text-sm text-gray-700">
+            Firman har betalat tjänstepension för anställda. Särskild löneskatt, {percent(pension.rate)} av{' '}
+            {formatKr(pension.base)}, är {formatKr(pension.tax)}.{' '}
+            {pension.to_book > 0 &&
+              `Reknir bokför ${formatKr(pension.to_book)} på 7533 mot 2018 Egna insättningar, eftersom du betalar den privat tillsammans med din egen skatt. `}
+            Fyll i underlaget i din Inkomstdeklaration 1.
           </p>
         )}
         <div className="space-y-1 text-sm text-gray-600">

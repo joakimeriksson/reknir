@@ -1210,6 +1210,8 @@ export interface ClosingFund {
   reverse_by_year: number | null
   mandatory: boolean
   reverse: boolean
+  reversible: boolean
+  uplift_rate: number
 }
 
 export interface TaxAccountRow {
@@ -1226,19 +1228,29 @@ export interface ClosingTaxComputation {
   fund_reversals?: number
   other_dispositions?: number
   non_deductible: number
-  non_deductible_auto: number
-  non_deductible_accounts: TaxAccountRow[]
-  non_deductible_overridden: boolean
+  non_deductible_extra: number
+  non_deductible_accounts: (TaxAccountRow & { included: boolean })[]
   tax_free: number
-  tax_free_auto: number
-  tax_free_accounts: TaxAccountRow[]
-  tax_free_overridden: boolean
+  tax_free_extra: number
+  tax_free_accounts: (TaxAccountRow & { included: boolean })[]
+  // särskild löneskatt on pension costs; null when there are none
+  pension_tax?: {
+    base: number
+    base_auto: number
+    base_overridden: boolean
+    rate: number
+    tax: number
+    booked_before: number
+    to_book: number
+    overbooked: number
+  } | null
   previous_loss: number
   previous_loss_auto: number
   previous_loss_overridden: boolean
   funds_at_start?: number
   schablon_rate?: number
   schablon?: number
+  schablon_months?: number
   uplift?: number
   taxable_before_allocation?: number
   max_allocation: number
@@ -1262,6 +1274,7 @@ export interface ClosingTaxComputation {
     below_floor: boolean
   }
   contribution_categories?: { key: ContributionCategoryKey; label: string; contribution_rate: number }[]
+  simplified_accounts?: { value: boolean; suggested: boolean; turnover: number; limit: number }
   ink1?: { row: string; point: string; label: string }
   ne_from_previous_closing?: string | null
   ne_overridden?: Record<string, boolean>
@@ -1289,8 +1302,11 @@ export interface ClosingUpdateInput {
   pfond_choice?: 'max' | 'none' | 'custom'
   pfond_amount?: number | null
   voluntary_reversals?: number[]
-  non_deductible_override?: number | null
-  tax_free_override?: number | null
+  non_deductible_extra?: number | null
+  tax_free_extra?: number | null
+  excluded_tax_accounts?: number[]
+  pension_base_override?: number | null
+  ne_simplified_accounts?: boolean | null
   previous_loss_override?: number | null
   ne_fund_reversal?: number | null
   ne_previous_self_employment_deduction?: number | null

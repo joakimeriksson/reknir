@@ -220,7 +220,7 @@ def test_ab_closing_from_checks_to_sru_files(client, auth_headers, db_session, a
     ]
 
     summary = client.get(_url(fy, "/summary"), headers=auth_headers).json()
-    assert summary["can_complete"] is True and summary["checklist"] == {"done": 6, "total": 6}
+    assert summary["can_complete"] is True and summary["checklist"] == {"done": 8, "total": 8}
 
     assert client.post(_url(fy, "/complete"), json={"confirm": False}, headers=auth_headers).status_code == 400
     r = client.post(_url(fy, "/complete"), json={"confirm": True}, headers=auth_headers)
@@ -498,6 +498,195 @@ def test_mandatory_fund_reversal_with_uplift(client, auth_headers, db_session, a
     }
 
 
+def _save(client, headers, fy, expected=200, **body):
+    r = client.patch(_url(fy), json=body, headers=headers)
+    assert r.status_code == expected, r.text
+    return r if expected != 200 else client.get(_url(fy, "/tax"), headers=headers).json()
+
+
+def test_tax_adjustments_are_added_to_what_the_accounts_show(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 8423, "Räntekostnader för skatter och avgifter")
+    _account(db_session, company, fy, 8314, "Skattefria ränteintäkter")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 9, 1),
+        [PostingLine(8423, debit=D("700")), PostingLine(8314, credit=D("50")), PostingLine(1930, credit=D("650"))],
+    )
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    t = client.get(_url(fy, "/tax"), headers=auth_headers).json()["tax"]
+    assert [(a["account_number"], a["amount"], a["included"]) for a in t["non_deductible_accounts"]] == [
+        (6072, 3200, True),
+        (8423, 700, True),
+    ]
+    assert t["non_deductible"] == 3900 and t["tax_free"] == 50
+    before = t["taxable_before_allocation"]
+
+    # an amount of one's own comes on top, it does not replace the accounts
+    t = _save(client, auth_headers, fy, non_deductible_extra=1000)["tax"]
+    assert t["non_deductible"] == 4900 and t["non_deductible_extra"] == 1000
+    assert t["taxable_before_allocation"] == before + 1000
+
+    # an account that should not count can be left out
+    t = _save(client, auth_headers, fy, excluded_tax_accounts=[6072])["tax"]
+    assert t["non_deductible"] == 1700 and t["non_deductible_accounts"][0]["included"] is False
+    t = _save(client, auth_headers, fy, excluded_tax_accounts=[], non_deductible_extra=None)["tax"]
+    assert t["non_deductible"] == 3900
+
+
+def test_pension_tax_is_booked_before_the_income_tax(client, auth_headers, db_session, ab, tmp_path):
+    from app.services import archive_export_service as export_svc
+    from app.services import archive_import_service as import_svc
+    from tests.services.test_archive_roundtrip import _fresh_session
+
+    company, fy = ab
+    _account(db_session, company, fy, 7411, "Premier för kollektiva pensionsförsäkringar")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 9, 1),
+        [PostingLine(7411, debit=D("20000")), PostingLine(1930, credit=D("20000"))],
+    )
+    db_session.commit()
+    _prepare(client, auth_headers, fy, bank="381333")
+    tax = client.get(_url(fy, "/tax"), headers=auth_headers).json()
+    t = tax["tax"]
+    assert t["pension_tax"]["base"] == 20000 and t["pension_tax"]["to_book"] == 4852  # 24,26 %
+    assert t["taxable_before_allocation"] == 231398 - 20000 - 4852
+    entry = next(
+        e
+        for e in client.get(_url(fy, "/plan"), headers=auth_headers).json()["closing_entries"]
+        if e["key"] == "pension_tax"
+    )
+    assert {(line["account_number"], line["debit"], line["credit"]) for line in entry["lines"]} == {
+        (7533, 4852, 0),
+        (2514, 0, 4852),
+    }
+
+    # the base can be corrected, and follows the company in the archive
+    t = _save(client, auth_headers, fy, pension_base_override=30000)["tax"]
+    assert t["pension_tax"]["to_book"] == 7278 and t["pension_tax"]["base_auto"] == 20000
+    _save(client, auth_headers, fy, non_deductible_extra=10, excluded_tax_accounts=[6072])
+    path = tmp_path / "a.zip"
+    export_svc.export_archive(db_session, path, scope="company", company_ids=[company.id], uploads_dir=tmp_path)
+    target = _fresh_session()
+    import_svc.load_archive(target, import_svc.verify_archive(path), uploads_target=tmp_path / "u2", import_users=False)
+    target.commit()
+    imported = target.query(YearEndClosing).one()
+    assert imported.pension_base_override == 30000 and imported.non_deductible_extra == 10
+    assert imported.get_list("excluded_tax_accounts") == [6072]
+    _save(client, auth_headers, fy, pension_base_override=None, non_deductible_extra=None, excluded_tax_accounts=[])
+
+    r = client.post(_url(fy, "/complete"), json={"confirm": True}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    decl = client.get(_url(fy, "/declaration"), headers=auth_headers).json()
+    fields = {(b["form"], f["code"]): f["amount"] for b in decl["blocks"] for f in b["fields"]}
+    assert fields[("INK2", "7132")] == 20000  # punkt 1.4
+    assert fields[("INK2R", "7514")] == 10514 + 20000 + 4852
+    assert "#UPPGIFT 7132 20000" in client.get(
+        _url(fy, "/declaration/sru/blanketter"), headers=auth_headers
+    ).content.decode("iso-8859-1")
+
+
+def test_pension_tax_already_booked_is_counted(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 7411, "Pensionspremier")
+    _account(db_session, company, fy, 7533, "Särskild löneskatt")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 9, 1),
+        [PostingLine(7411, debit=D("20000")), PostingLine(7533, debit=D("2000")), PostingLine(1930, credit=D("22000"))],
+    )
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    pension = client.get(_url(fy, "/tax"), headers=auth_headers).json()["tax"]["pension_tax"]
+    assert pension["tax"] == 4852 and pension["booked_before"] == 2000 and pension["to_book"] == 2852
+    # within ten kronor it is rounding; more than the base gives is said, not booked back
+    data = _save(client, auth_headers, fy, pension_base_override=8270)  # 2 006 kr
+    assert data["tax"]["pension_tax"]["to_book"] == 0 and not data["notes"]
+    data = _save(client, auth_headers, fy, pension_base_override=1000)
+    assert data["tax"]["pension_tax"]["to_book"] == 0 and "högre än 24,26 %" in data["notes"][0]
+
+
+def test_the_oldest_fund_is_returned_first(client, auth_headers, db_session, ab):
+    company, fy = ab
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    r = _save(client, auth_headers, fy, expected=400, voluntary_reversals=[2124])
+    assert "äldsta" in r.json()["detail"]
+    data = _save(client, auth_headers, fy, voluntary_reversals=[2123])
+    assert [(f["account_number"], f["reverse"]) for f in data["funds"]] == [(2123, True), (2124, False)]
+    data = _save(client, auth_headers, fy, voluntary_reversals=[2123, 2124])
+    assert data["tax"]["fund_reversals"] == 75000 and data["tax"]["uplift"] == 0
+
+
+def test_short_year_and_broken_year_funds(client, auth_headers, db_session, factory, test_user):
+    """A six-month year gets half the schablonintäkt, and the uplift follows when the fund's year began."""
+    company = factory.create_company(
+        name="Brutet AB", org_number="559999-0002", user=test_user, company_form=CompanyForm.LIMITED_COMPANY
+    )
+    fy = FiscalYear(
+        company_id=company.id, year=2026, label="2026", start_date=date(2026, 1, 1), end_date=date(2026, 6, 30)
+    )
+    db_session.add(fy)
+    db_session.commit()
+    for number, name, ib in [
+        (1930, "Företagskonto", "500000"),
+        (2081, "Aktiekapital", "-100000"),
+        (2120, "Periodiseringsfond 2020", "-100000"),
+        (2121, "Periodiseringsfond 2021", "-300000"),
+    ]:
+        _account(db_session, company, fy, number, name, ib)
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    data = _save(client, auth_headers, fy, voluntary_reversals=[2121])
+    t = data["tax"]
+    assert t["schablon"] == 5100 and t["schablon_months"] == 6  # 2,55 % of 400 000 for half a year
+    # year end in June: the 2021 fund's year is taken to have begun 2020-07-01
+    assert [(f["account_number"], f["uplift_rate"]) for f in data["funds"]] == [(2120, 0.04), (2121, 0.04)]
+    assert t["uplift"] == 4000 + 12000
+    assert any("Periodiseringsfond 2021" in note for note in data["notes"])
+
+    # once that year is in Reknir its own start decides
+    db_session.add(
+        FiscalYear(
+            company_id=company.id, year=2021, label="2021", start_date=date(2021, 1, 1), end_date=date(2021, 12, 31)
+        )
+    )
+    db_session.commit()
+    data = client.get(_url(fy, "/tax"), headers=auth_headers).json()
+    assert data["tax"]["uplift"] == 4000 and not any("2021" in note for note in data["notes"])
+
+
+def test_what_reknir_does_not_handle_is_said(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 8210, "Utdelningar på andelar i andra företag")
+    _account(db_session, company, fy, 1110, "Byggnader")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 9, 1),
+        [PostingLine(1110, debit=D("5000")), PostingLine(8210, credit=D("5000"))],
+    )
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    checks = client.get(_url(fy, "/checks"), headers=auth_headers).json()["checks"]
+    found = {c["code"]: c for c in checks if c["code"].startswith("unsupported_")}
+    assert set(found) == {"unsupported_property", "unsupported_dividends"}
+    assert all(c["severity"] == "warning" for c in found.values())
+    assert found["unsupported_dividends"]["detail"].startswith("Konto 8210.")
+
+
 def test_closing_cannot_be_completed_before_the_year_ends(client, auth_headers, db_session, factory, test_user):
     company = factory.create_company(
         name="Framtid AB", org_number="559999-0001", user=test_user, company_form=CompanyForm.LIMITED_COMPANY
@@ -699,11 +888,14 @@ def test_sole_trader_cash_method_closing(client, auth_headers, db_session, ef):
     assert decl["form"] == "NE"
     fields = {f["row"]: f["amount"] for f in decl["blocks"][0]["fields"]}
     assert fields["R1"] == 410000 and fields["R5"] == 87500 and fields["R11"] == 322500
-    assert fields["B7"] == 12500 and fields["B9"] == 167500 and fields["B10"] == 177500 and fields["B16"] == 2500
+    assert fields["B7"] == 12500 and fields["B9"] == 167500 and fields["B10"] == 177500
+    # a förenklat årsbokslut (turnover below 3 million): the VAT debt is a tax debt
+    assert fields["B14"] == 2500 and "B16" not in fields
     assert fields["R34"] == 96750 and fields["R47"] == 169313
     blanketter = client.get(_url(fy, "/declaration/sru/blanketter"), headers=auth_headers).content.decode("iso-8859-1")
     assert "#BLANKETT NE-2025P4" in blanketter
     assert "#IDENTITET 198503121234" in blanketter
+    assert "#UPPGIFT 7023" not in blanketter
     assert "#UPPGIFT 7440 322500" in blanketter and "#UPPGIFT 7630 169313" in blanketter
 
     # next year's closing starts from this year's R43
@@ -800,6 +992,92 @@ def test_sole_trader_contribution_category_and_last_years_figures(client, auth_h
     # a deficit goes to R48 and point 10.2
     tax, ne = save(ne_assessed_contributions=360000)
     assert ne["R42"] == -10000 and ne["R48"] == 10000 and ne["R47"] == 0 and tax["ink1"]["point"] == "10.2"
+
+
+def test_sole_trader_kind_of_annual_accounts_and_adjustments(client, auth_headers, db_session, ef):
+    company, fy = ef
+    _account(db_session, company, fy, 2710, "Personalskatt")
+    _account(db_session, company, fy, 7411, "Pensionspremier")
+    _account(db_session, company, fy, 6982, "Föreningsavgifter, ej avdragsgilla")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 12, 1),
+        [
+            PostingLine(6982, debit=D("500")),
+            PostingLine(7411, debit=D("1000")),
+            PostingLine(2640, debit=D("300")),
+            PostingLine(2710, credit=D("900")),
+            PostingLine(1930, credit=D("900")),
+        ],
+    )
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+
+    def fields():
+        db_session.expire_all()
+        year = db_session.get(FiscalYear, fy.id)
+        decl = declaration_service.declaration(db_session, company, year, svc.get_closing(db_session, year))
+        rows = {f["row"]: f["amount"] for f in decl["blocks"][0]["fields"]}
+        assert rows["R11"] == rows["R12"]
+        return rows, decl["crosses"]
+
+    tax, ne = _ne_fields(client, fy, auth_headers)
+    assert ne["R13"] == 500
+    # the owner pays the pension tax, so it is an own contribution and not a debt
+    assert tax["pension_tax"]["to_book"] == 243
+    entry = next(
+        e
+        for e in client.get(_url(fy, "/plan"), headers=auth_headers).json()["closing_entries"]
+        if e["key"] == "pension_tax"
+    )
+    assert {(line["account_number"], line["debit"], line["credit"]) for line in entry["lines"]} == {
+        (7533, 243, 0),
+        (2018, 0, 243),
+    }
+
+    # förenklat: the VAT claim is not set off against the tax on salaries
+    assert tax["simplified_accounts"]["value"] is True and tax["simplified_accounts"]["suggested"] is True
+    rows, crosses = fields()
+    assert rows["B8"] == 300 and rows["B14"] == 900 and "B16" not in rows and crosses == []
+
+    tax = _save(client, auth_headers, fy, ne_simplified_accounts=False, non_deductible_extra=100)["tax"]
+    assert tax["ne"]["R13"] == 600 and tax["simplified_accounts"]["value"] is False
+    rows, crosses = fields()
+    assert rows["B16"] == 600 and "B14" not in rows and "B8" not in rows and crosses == ["7023"]
+
+    # above three million in turnover the ordinary kind is suggested
+    _post(
+        db_session,
+        company,
+        db_session.get(FiscalYear, fy.id),
+        date(2025, 12, 2),
+        [PostingLine(1930, debit=D("2600001")), PostingLine(3001, credit=D("2600001"))],
+    )
+    db_session.commit()
+    tax = _save(client, auth_headers, fy, ne_simplified_accounts=None)["tax"]
+    assert tax["simplified_accounts"]["suggested"] is False and tax["simplified_accounts"]["value"] is False
+
+
+def test_sole_trader_does_not_book_tax_or_funds(client, auth_headers, db_session, ef):
+    company, fy = ef
+    _account(db_session, company, fy, 8811, "Avsättning till periodiseringsfond")
+    _account(db_session, company, fy, 8910, "Skatt")
+    _account(db_session, company, fy, 2125, "Periodiseringsfond 2025")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 12, 1),
+        [PostingLine(8811, debit=D("500")), PostingLine(8910, debit=D("100")), PostingLine(2125, credit=D("600"))],
+    )
+    db_session.commit()
+    client.post(_url(fy, "/start"), headers=auth_headers)
+    checks = {c["code"]: c for c in client.get(_url(fy, "/checks"), headers=auth_headers).json()["checks"]}
+    assert checks["manual_tax"]["severity"] == "blocking" and checks["manual_fund"]["severity"] == "blocking"
 
 
 def test_sole_trader_needs_a_calendar_year(client, auth_headers, db_session, factory, test_user):

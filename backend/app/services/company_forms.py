@@ -46,6 +46,10 @@ class CompanyFormProfile:
     carried_result_account_name: str
     carry_accounts: tuple[int, int]  # inclusive range
 
+    # Särskild löneskatt on employees' pensions is a debt of an aktiebolag, but for
+    # a sole trader it is paid with the owner's own tax ("bokföras som kostnad
+    # (debet) och eget kapital (egen insättning)", Skatteverket SKV 282)
+    pension_tax_account: int
     books_income_tax: bool
     periodiseringsfond_in_books: bool
     periodiseringsfond_max_rate: Decimal
@@ -88,6 +92,7 @@ LIMITED_COMPANY = CompanyFormProfile(
     carried_result_account=2098,
     carried_result_account_name="Vinst eller förlust från föregående år",
     carry_accounts=(2099, 2099),
+    pension_tax_account=2514,
     books_income_tax=True,
     periodiseringsfond_in_books=True,
     periodiseringsfond_max_rate=Decimal("0.25"),
@@ -112,6 +117,7 @@ SOLE_TRADER = CompanyFormProfile(
     carried_result_account=2010,
     carried_result_account_name="Eget kapital",
     carry_accounts=(2011, 2019),
+    pension_tax_account=2018,
     books_income_tax=False,
     periodiseringsfond_in_books=False,
     periodiseringsfond_max_rate=Decimal("0.30"),

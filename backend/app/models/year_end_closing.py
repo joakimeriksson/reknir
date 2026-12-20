@@ -46,8 +46,11 @@ class YearEndClosing(Base):
     pfond_choice = Column(String(10), nullable=False, default="max")  # max | none | custom
     pfond_amount = Column(Numeric(15, 2), nullable=True)  # when custom
     voluntary_reversals = Column(Text, nullable=True)  # JSON: fund account numbers reversed early
-    non_deductible_override = Column(Numeric(15, 2), nullable=True)
-    tax_free_override = Column(Numeric(15, 2), nullable=True)
+    # Added to what the accounts show, not instead of it
+    non_deductible_extra = Column(Numeric(15, 2), nullable=True)
+    tax_free_extra = Column(Numeric(15, 2), nullable=True)
+    excluded_tax_accounts = Column(Text, nullable=True)  # JSON: detected accounts that should not count
+    pension_base_override = Column(Numeric(15, 2), nullable=True)  # base for särskild löneskatt
     previous_loss_override = Column(Numeric(15, 2), nullable=True)
     # Sole trader (NE): amounts only known from last year's tax return
     ne_fund_reversal = Column(Numeric(15, 2), nullable=True)  # R32
@@ -55,6 +58,8 @@ class YearEndClosing(Base):
     ne_assessed_contributions = Column(Numeric(15, 2), nullable=True)  # R41
     # tax_rates.CONTRIBUTION_CATEGORIES; empty = suggested from the owner's birth year (R43)
     ne_contribution_category = Column(String(20), nullable=True)
+    # Förenklat årsbokslut (else an ordinary one); empty = suggested from the turnover
+    ne_simplified_accounts = Column(Boolean, nullable=True)
 
     acknowledgements = Column(Text, nullable=True)  # JSON: [{code, note, user, at}]
 

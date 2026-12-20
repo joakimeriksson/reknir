@@ -510,11 +510,13 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
    kommentar (`run_checks`):
    - Stoppar: året är inte slut, bolagsform saknas, enskild firma utan kalenderår, föregående år öppet,
      IB ≠ föregående års UB, oförklarade luckor, verifikationer som inte balanserar, resultatet redan bokfört
-     på 8999, bank- eller kassasaldo som saknas eller avviker från kontoutdraget, kontantmetodens obetalda
+     på 8999, skatt (89xx) eller periodiseringsfond (881x) bokförd i en enskild firma, bank- eller kassasaldo som saknas eller avviker från kontoutdraget, kontantmetodens obetalda
      fakturor inte bokförda, nästa år stängt.
    - Varningar: moms kvar på 26xx, utkast, reskontran stämmer inte med 1510/2440, negativ kassa, föregående
      års resultat inte disponerat (2098), registret stämmer inte med huvudboken, skattekontot avviker, skatt
-     redan bokförd på 89xx.
+     redan bokförd på 89xx i ett aktiebolag, och sådant som Reknir inte räknar på i deklarationen:
+     byggnader och mark, aktieförsäljning, utdelning, nedskrivning av placeringar, handelsbolag,
+     pensionsavsättningar och ersättningsfond (`tax_accounts.UNSUPPORTED`).
    - Avstämning av 19xx och skattekontot 1630 (`year_end_reconciliations`) och en checklista med manuella
      punkter (`year_end_checklist_items`).
 2. **Justeringar**: avskrivningar från anläggningsregistret och periodiseringar:
@@ -525,16 +527,24 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
    Semesterlöneskuld och lager anges som saldo, och bara förändringen bokförs. Gränsen för vad som behöver
    periodiseras (5 000 kr, 7 000 kr från räkenskapsår 2026) visas i steget.
 3. **Skatt och resultat**:
-   - Aktiebolag: skattemässigt resultat (ej avdragsgilla kostnader, skattefria intäkter, underskott från
-     tidigare år, schablonintäkt på periodiseringsfonder), periodiseringsfond (högst 25 %, återförs senast
-     år 6, fonder från 2019–2020 med 104 %) och bolagsskatt 20,6 % på resultatet avrundat nedåt till hela
-     tiotal kronor.
+   - Båda: ej avdragsgilla kostnader och skattefria intäkter hittas på kontots namn och BAS-nummer
+     (`tax_accounts.py`). Användaren kan bocka bort ett konto och lägga till ett eget belopp. Beloppet läggs
+     till det som kontona visar och ersätter det inte.
+   - Båda: särskild löneskatt, 24,26 % av tjänstepensionen på 7410–7419. Det som redan är bokfört på
+     7530/7532/7533 räknas av.
+   - Aktiebolag: skattemässigt resultat (justeringarna ovan, underskott från tidigare år, schablonintäkt på
+     periodiseringsfonder), periodiseringsfond (högst 25 %, återförs senast år 6) och bolagsskatt 20,6 % på
+     resultatet avrundat nedåt till hela tiotal kronor. Schablonintäkten justeras när räkenskapsåret inte är
+     tolv månader. Den äldsta fonden återförs alltid först. Uppräkningen följer när fondens räkenskapsår
+     började: före 2019 106 %, 2019–2020 104 %, därefter 100 %.
    - Enskild firma: ingen skatt eller periodiseringsfond bokförs. Användaren fyller i uppgifterna från förra
      årets deklaration och väljer periodiseringsfond (högst 30 %) och kategori för egenavgifter. Sedan visas
      NE-bilagans sida 2 i blankettens ordning, med punkten på Inkomstdeklaration 1 (10.1–10.4).
      Schablonavdraget (R43) följer Skatteverkets tabell: 25 % (full avgift), 10 % (bara
      ålderspensionsavgift), 0 % (född 1937 eller tidigare) eller 20 % (passiv). Kategorin föreslås från
      födelseåret i organisationsnumret. Är R42 under 1 000 kr blir R43 0, eftersom inga egenavgifter tas ut.
+     Användaren väljer också förenklat eller vanligt årsbokslut. Förslaget är förenklat när omsättningen är
+     högst 3 miljoner kr. Valet styr var skatteskulder hamnar i NE-bilagan, se nedan.
 4. **Granska**: verifikationerna som bokförs och det som händer första dagen nästa år.
 5. **Slutför**: allt i en enda transaktion, se nedan.
 
@@ -542,9 +552,11 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
 i året till annat, till exempel efter en import, väljs nästa lediga bokstav.
 1. Avskrivningar (78xx / 12x9)
 2. Periodiseringar, semesterlöneskuld och lager
-3. Aktiebolag: återföring av periodiseringsfonder (21xx / 8819), årets avsättning (8811 / 21xx) och
+3. Särskild löneskatt på pensionskostnader: 7533 / 2514 (aktiebolag) eller 7533 / 2018 (enskild firma, där
+   ägaren betalar skatten)
+4. Aktiebolag: återföring av periodiseringsfonder (21xx / 8819), årets avsättning (8811 / 21xx) och
    bolagsskatt (8910 / 2512)
-4. Årets resultat: 8999 mot 2099 (aktiebolag) eller 2019 (enskild firma)
+5. Årets resultat: 8999 mot 2099 (aktiebolag) eller 2019 (enskild firma)
 
 Sedan händer följande:
 - Året stängs (`is_closed`), alla verifikationer låses och perioden låses t.o.m. sista dagen.
@@ -560,8 +572,11 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
 
 **Efter bokslutet:**
 - Deklarationsunderlag (`declaration_service.py`):
-  - Aktiebolag: INK2 (1.1/1.2), INK2R (från BAS-kontona) och INK2S (från skatteberäkningen).
+  - Aktiebolag: INK2 (1.1/1.2 och 1.4 underlag för särskild löneskatt), INK2R (från BAS-kontona) och INK2S (från skatteberäkningen).
   - Enskild firma: NE (R1–R48, B1–B16). Fältkoderna kommer från Skatteverkets fältnamnstabeller.
+    Kontona kopplas till raderna i `ne_mapping.py` enligt BAS kopplingstabell. Vid förenklat årsbokslut står
+    skulder för moms, arbetsgivaravgifter och personalskatt på B14 och en momsfordran på B8 (SKV 282). Vid
+    vanligt årsbokslut står de på B16, och fält 7023 kryssas.
 - SRU-filer (`sru_service.py`): INFO.SRU och BLANKETTER.SRU i ISO 8859-1, för Skatteverkets e-tjänst
   Filöverföring.
 - Deklaration och årsredovisning markeras som inlämnade. Då blir deadlines klara, och året kan inte öppnas

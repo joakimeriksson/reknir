@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react'
 import { yearEndApi } from '@/services/api'
 import { useToast } from '@/contexts/ToastContext'
-import type { ClosingOverview, ClosingTax, ClosingUpdateInput } from '@/types'
+import type { ClosingFund, ClosingOverview, ClosingTax, ClosingUpdateInput } from '@/types'
 import { getErrorMessage } from '@/utils/errors'
 import { formatAmount, formatKr, parseAmount } from '@/utils/format'
 import Chip from './Chip'
 import FundChoice from './FundChoice'
 import NeDeclarationSection from './NeDeclarationSection'
 import StepFooter from './StepFooter'
+import TaxAdjustmentFields from './TaxAdjustmentFields'
 import { longDate, nextDay } from './helpers'
 
 interface Props {
@@ -152,47 +153,55 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
   }
 
   // aktiebolag
+  // The funds come oldest first, and an older one is always returned before a newer one:
+  // choosing a fund takes the older ones with it, and leaving one out leaves the newer ones too.
+  const voluntaryFunds = data.funds.filter((f) => f.reversible && !f.mandatory)
+  const reversalsAfter = (fund: ClosingFund, chosen: boolean) =>
+    voluntaryFunds.slice(0, voluntaryFunds.indexOf(fund) + (chosen ? 1 : 0)).map((f) => f.account_number)
   const rows: [string, string, number, JSX.Element | null][] = [
     ['Resultat efter justeringar', 'Från steg 2', t.result_after_adjustments ?? 0, null],
   ]
+  const pension = t.pension_tax
+  if (pension)
+    rows.push([
+      '− Särskild löneskatt på pensionskostnader',
+      `${percent(pension.rate)} av tjänstepensionen på 7410–7419, ${formatKr(pension.base)}. Bokförs på 7533 mot 2514.${
+        pension.booked_before ? ` ${formatKr(pension.booked_before)} är redan bokfört.` : ''
+      } Stämmer inte underlaget? Ange det själv.`,
+      -pension.to_book,
+      <OverrideInput
+        key="pension"
+        id="override-pension"
+        label="Underlag för särskild löneskatt"
+        value={pension.base}
+        overridden={pension.base_overridden}
+        onSave={(v) => update({ pension_base_override: v })}
+      />,
+    ])
   if (t.fund_reversals) rows.push(['+ Återföring av periodiseringsfonder', 'Bokförs på 8819', t.fund_reversals, null])
   if (t.other_dispositions) rows.push(['+ Övriga bokslutsdispositioner', 'Redan bokförda', t.other_dispositions, null])
   rows.push([
     '+ Kostnader som inte är avdragsgilla',
-    t.non_deductible_accounts.length
-      ? t.non_deductible_accounts.map((a) => `${a.account_number} ${a.name}`).join(', ')
-      : 'Inga konton för ej avdragsgilla kostnader',
+    '',
     t.non_deductible,
-    <OverrideInput
-      key="nd"
-      id="override-nd"
-      label="Kostnader som inte är avdragsgilla"
-      value={t.non_deductible}
-      overridden={t.non_deductible_overridden}
-      onSave={(v) => update({ non_deductible_override: v })}
-    />,
+    <TaxAdjustmentFields key="nd" kind="non_deductible" tax={t} onUpdate={update} />,
   ])
   rows.push([
     '+ Schablonintäkt på periodiseringsfonder',
-    `${percent(t.schablon_rate)} av ${formatKr(t.funds_at_start)} i fonder vid årets början`,
+    `${percent(t.schablon_rate)} av ${formatKr(t.funds_at_start)} i fonder vid årets början${
+      t.schablon_months && Number(t.schablon_months) !== 12
+        ? `, justerat för ett räkenskapsår på ${Number(t.schablon_months).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} månader`
+        : ''
+    }`,
     t.schablon ?? 0,
     null,
   ])
-  if (t.uplift) rows.push(['+ Uppräknat belopp vid återföring', '4 % på fonder från 2019–2020', t.uplift, null])
+  if (t.uplift) rows.push(['+ Uppräknat belopp vid återföring', 'Fonder från räkenskapsår som började före 2021 beskattas högre än de är bokförda', t.uplift, null])
   rows.push([
     '− Intäkter som inte är skattepliktiga',
-    t.tax_free_accounts.length
-      ? t.tax_free_accounts.map((a) => `${a.account_number} ${a.name}`).join(', ')
-      : 'Till exempel skattefri ränta på skattekontot',
+    '',
     -t.tax_free,
-    <OverrideInput
-      key="tf"
-      id="override-tf"
-      label="Intäkter som inte är skattepliktiga"
-      value={t.tax_free}
-      overridden={t.tax_free_overridden}
-      onSave={(v) => update({ tax_free_override: v })}
-    />,
+    <TaxAdjustmentFields key="tf" kind="tax_free" tax={t} onUpdate={update} />,
   ])
   rows.push([
     '− Underskott från tidigare år',
@@ -239,7 +248,7 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
                 <tr key={label}>
                   <th scope="row" className="px-3 py-2 text-left font-normal">{label}</th>
                   <td className="px-3 py-2 text-gray-600">
-                    <span className="block">{source}</span>
+                    {source && <span className="block">{source}</span>}
                     {input}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">{formatAmount(value)}</td>
@@ -317,21 +326,16 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
                       <td className="py-2">
                         {f.mandatory ? (
                           <Chip tone="amber">Återförs i år</Chip>
+                        ) : !f.reversible ? (
+                          f.reverse_by_year ? `Bokslut ${f.reverse_by_year}` : '–'
                         ) : (
                           <span className="flex flex-wrap items-center gap-2">
                             {f.reverse_by_year ? `Bokslut ${f.reverse_by_year}` : '–'}
                             <label className="flex items-center gap-1 text-xs text-gray-600">
                               <input
                                 type="checkbox"
-                                checked={(data.voluntary_reversals ?? []).includes(f.account_number)}
-                                onChange={(e) => {
-                                  const current = data.voluntary_reversals ?? []
-                                  update({
-                                    voluntary_reversals: e.target.checked
-                                      ? [...current, f.account_number]
-                                      : current.filter((n) => n !== f.account_number),
-                                  })
-                                }}
+                                checked={f.reverse}
+                                onChange={(e) => update({ voluntary_reversals: reversalsAfter(f, e.target.checked) })}
                               />
                               Återför i år
                             </label>
@@ -342,6 +346,11 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
                   ))}
                 </tbody>
               </table>
+            )}
+            {voluntaryFunds.length > 1 && (
+              <p className="mt-2 text-sm text-gray-600">
+                Den äldsta fonden återförs alltid först. Väljer du en nyare fond följer de äldre med.
+              </p>
             )}
             {data.funds.length > 0 && !data.funds.some((f) => f.mandatory) && (
               <p className="mt-2 text-sm text-gray-600">Ingen fond behöver återföras i år. Reknir påminner när det är dags.</p>
@@ -358,6 +367,12 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
               <dt>Resultat efter justeringar</dt>
               <dd className="font-mono">{formatKr(t.result_after_adjustments)}</dd>
             </div>
+            {!!pension?.to_book && (
+              <div className="flex justify-between py-2">
+                <dt>Särskild löneskatt på pensionskostnader</dt>
+                <dd className="font-mono">{formatKr(-pension.to_book)}</dd>
+              </div>
+            )}
             {!!t.fund_reversals && (
               <div className="flex justify-between py-2">
                 <dt>Återföring av periodiseringsfonder</dt>

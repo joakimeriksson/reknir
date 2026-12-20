@@ -236,6 +236,8 @@
   - [ ] Årsredovisning enligt K2
   - [ ] Enskild firma: räntefördelning, expansionsfond och egna pensionspremier (NE R30–R31, R36–R39)
   - [ ] Enskild firma: lista över periodiseringsfonder per år, med påminnelse om återföring
+  - [ ] Aktiebolag: aktieförsäljning och utdelning (INK2S 4.5b, 4.7, 4.8), skattemässig avskrivning på byggnader (4.9),
+        överavskrivningar och bilagorna N3B och N12 (bokslutet varnar för det mesta av det här men räknar inte på det)
 
 - [ ] **Skattedeklarationer**
   - [x] Underlag till INK2, INK2R och INK2S (aktiebolag) och NE (enskild firma)

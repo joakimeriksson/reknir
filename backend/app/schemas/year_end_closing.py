@@ -12,13 +12,16 @@ class ClosingUpdate(BaseModel):
     pfond_choice: Literal["max", "none", "custom"] | None = None
     pfond_amount: Decimal | None = Field(None, ge=0)
     voluntary_reversals: list[int] | None = None
-    non_deductible_override: Decimal | None = Field(None, ge=0)
-    tax_free_override: Decimal | None = Field(None, ge=0)
+    non_deductible_extra: Decimal | None = Field(None, ge=0)
+    tax_free_extra: Decimal | None = Field(None, ge=0)
+    excluded_tax_accounts: list[int] | None = None
+    pension_base_override: Decimal | None = Field(None, ge=0)
     previous_loss_override: Decimal | None = Field(None, ge=0)
     ne_fund_reversal: Decimal | None = Field(None, ge=0)
     ne_previous_self_employment_deduction: Decimal | None = Field(None, ge=0)
     ne_assessed_contributions: Decimal | None = Field(None, ge=0)
     ne_contribution_category: Literal["full", "pension_only", "none", "passive"] | None = None
+    ne_simplified_accounts: bool | None = None
 
 
 class AdjustmentCreate(BaseModel):
