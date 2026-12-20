@@ -968,12 +968,12 @@ BSD 3-Clause License - Se LICENSE-filen i projektets rot.
 
 ---
 
-**Version:** 1.3.6
+**Version:** 1.4.0
 **Senast uppdaterad:** 2026-12-20
 
 ## Ändringslogg
 
-### v1.3.6 (2026-12-20)
+### v1.4.0 (2026-12-20)
 - ✅ Årsbokslut för aktiebolag och enskild firma (Bokslut, `/year-end`)
   - Guide i fem steg: kontroll, justeringar, skatt/eget kapital, granska och slutför
   - Periodiseringar, semesterlöneskuld, varulager, avskrivningar, periodiseringsfond och skatt bokförs som verifikationer
