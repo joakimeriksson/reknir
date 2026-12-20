@@ -549,6 +549,13 @@ def previous_loss(db: Session, fiscal_year: FiscalYear) -> Decimal:
     return _d(summary.get("tax", {}).get("loss_carried_forward"))
 
 
+def _previous_completed_label(db: Session, fiscal_year: FiscalYear) -> str | None:
+    """Last year's label, when its closing was made in Reknir and gives R24 and R40."""
+    previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
+    closing = get_closing(db, previous) if previous else None
+    return previous.label if closing is not None and closing.status == ClosingStatus.COMPLETED else None
+
+
 def previous_ne_deduction(db: Session, fiscal_year: FiscalYear) -> Decimal:
     previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
     if previous is None:
@@ -842,8 +849,25 @@ def ne_computation(
     )
     r41 = _kr_down(_d(closing.ne_assessed_contributions))
     r42 = r35 + r40 - r41
-    r43 = _kr_down(r42 * tax_rates.SELF_EMPLOYMENT_DEDUCTION_RATE) if r42 > 0 else ZERO
+    suggested = tax_rates.suggested_contribution_category(
+        company_forms.owner_birth_year(company.org_number), fiscal_year.end_date.year
+    )
+    category = tax_rates.CONTRIBUTION_CATEGORIES[closing.ne_contribution_category or suggested or "full"]
+    passive = category.key == "passive"
+    r43 = tax_rates.contribution_deduction(r42, category)
     surplus = r42 - r43
+    if surplus >= 0:
+        ink1 = {
+            "row": "R47",
+            "point": "10.3" if passive else "10.1",
+            "label": f"Överskott av {'passiv' if passive else 'aktiv'} näringsverksamhet",
+        }
+    else:
+        ink1 = {
+            "row": "R48",
+            "point": "10.4" if passive else "10.2",
+            "label": f"Underskott av {'passiv' if passive else 'aktiv'} näringsverksamhet",
+        }
     return {
         "kind": "NE",
         "non_deductible": non_deductible,
@@ -860,7 +884,25 @@ def ne_computation(
         "max_allocation": max_allocation,
         "allocation": r34,
         "allocation_choice": closing.pfond_choice,
-        "self_employment_rate": rates.self_employment_contribution_rate,
+        "contribution_category": {
+            "key": category.key,
+            "source": "chosen" if closing.ne_contribution_category else "birth_year" if suggested else "default",
+            "suggested": suggested or "full",
+            "deduction_rate": category.deduction_rate,
+            "below_floor": ZERO < r42 < tax_rates.CONTRIBUTION_FLOOR,
+        },
+        "contribution_categories": [
+            {"key": c.key, "label": c.label, "contribution_rate": c.contribution_rate}
+            for c in tax_rates.CONTRIBUTION_CATEGORIES.values()
+        ],
+        "ink1": ink1,
+        "ne_from_previous_closing": _previous_completed_label(db, fiscal_year),
+        "ne_overridden": {
+            "R24": closing.previous_loss_override is not None,
+            "R32": closing.ne_fund_reversal is not None,
+            "R40": closing.ne_previous_self_employment_deduction is not None,
+            "R41": closing.ne_assessed_contributions is not None,
+        },
         "loss_carried_forward": -surplus if surplus < 0 else ZERO,
         "rates_estimated": rates.estimated,
         "ne": {

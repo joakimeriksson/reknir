@@ -18,6 +18,7 @@ class ClosingUpdate(BaseModel):
     ne_fund_reversal: Decimal | None = Field(None, ge=0)
     ne_previous_self_employment_deduction: Decimal | None = Field(None, ge=0)
     ne_assessed_contributions: Decimal | None = Field(None, ge=0)
+    ne_contribution_category: Literal["full", "pension_only", "none", "passive"] | None = None
 
 
 class AdjustmentCreate(BaseModel):

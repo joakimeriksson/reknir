@@ -76,7 +76,7 @@ def info_sru(company: Company, now: datetime | None = None) -> bytes:
 
 def blanketter_sru(
     company: Company,
-    blocks: list[tuple[str, dict[str, int]]],
+    blocks: list[tuple[str, dict[str, int | str]]],
     period: str,
     fiscal_year_start: date,
     fiscal_year_end: date,

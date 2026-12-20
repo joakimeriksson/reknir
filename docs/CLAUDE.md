@@ -529,8 +529,12 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
      tidigare år, schablonintäkt på periodiseringsfonder), periodiseringsfond (högst 25 %, återförs senast
      år 6, fonder från 2019–2020 med 104 %) och bolagsskatt 20,6 % på resultatet avrundat nedåt till hela
      tiotal kronor.
-   - Enskild firma: ingen skatt eller periodiseringsfond bokförs. NE-bilagans skattemässiga justeringar
-     räknas fram här (periodiseringsfond högst 30 %, schablonavdrag för egenavgifter 25 %).
+   - Enskild firma: ingen skatt eller periodiseringsfond bokförs. Användaren fyller i uppgifterna från förra
+     årets deklaration och väljer periodiseringsfond (högst 30 %) och kategori för egenavgifter. Sedan visas
+     NE-bilagans sida 2 i blankettens ordning, med punkten på Inkomstdeklaration 1 (10.1–10.4).
+     Schablonavdraget (R43) följer Skatteverkets tabell: 25 % (full avgift), 10 % (bara
+     ålderspensionsavgift), 0 % (född 1937 eller tidigare) eller 20 % (passiv). Kategorin föreslås från
+     födelseåret i organisationsnumret. Är R42 under 1 000 kr blir R43 0, eftersom inga egenavgifter tas ut.
 4. **Granska**: verifikationerna som bokförs och det som händer första dagen nästa år.
 5. **Slutför**: allt i en enda transaktion, se nedan.
 
@@ -600,11 +604,14 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
 
 **Inte med ännu:**
 - K2-årsredovisning
-- expansionsfond och räntefördelning
+- expansionsfond, räntefördelning och egna pensionspremier (enskild firma). Negativ räntefördelning är
+  tvingande, och guiden hänvisar till Skatteverkets hjälpblankett SKV 2196
+- en lista över periodiseringsfonder per år för enskild firma
 - handelsbolag och föreningar
 
 NE-rad R3 (bil- och bostadsförmån) fyller Reknir inte i. Uppgifter som inte finns i bokföringen anges i steg 3:
-återförda periodiseringsfonder (R32), förra årets avdrag för egenavgifter (R40) och påförda egenavgifter (R41).
+underskott från förra året (R24), återförda periodiseringsfonder (R32), förra årets avdrag för egenavgifter (R40)
+och påförda egenavgifter (R41). R24 och R40 hämtas från förra årets bokslut om det gjordes i Reknir.
 
 ## Standardkonfigurationer
 

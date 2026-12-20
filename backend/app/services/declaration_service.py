@@ -596,13 +596,15 @@ def declaration(db: Session, company: Company, fiscal_year: FiscalYear, closing:
             {"form": "NE", "title": "NE – inkomst av näringsverksamhet", "fields": _field_rows(ne_fields, NE_FIELDS)}
         ],
         "raw": {"NE": ne_fields},
+        # 7021 Jag har bedrivit passiv näringsverksamhet (a cross, not an amount)
+        "crosses": ["7021"] if tax.get("contribution_category", {}).get("key") == "passive" else [],
     }
 
 
-def sru_blocks(decl: dict) -> list[tuple[str, dict[str, int]]]:
+def sru_blocks(decl: dict) -> list[tuple[str, dict[str, int | str]]]:
     if decl["form"] == "INK2":
         return [("INK2", decl["raw"]["INK2"]), ("INK2R", decl["raw"]["INK2R"]), ("INK2S", decl["raw"]["INK2S"])]
-    return [("NE", decl["raw"]["NE"])]
+    return [("NE", {**dict.fromkeys(decl["crosses"], "X"), **decl["raw"]["NE"]})]
 
 
 def period_code(end: date) -> str:

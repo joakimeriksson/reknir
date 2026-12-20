@@ -1096,6 +1096,7 @@ def _load_company(
             ne_fund_reversal=c.ne_fund_reversal,
             ne_previous_self_employment_deduction=c.ne_previous_self_employment_deduction,
             ne_assessed_contributions=c.ne_assessed_contributions,
+            ne_contribution_category=c.ne_contribution_category,
             acknowledgements=json.dumps(c.acknowledgements, ensure_ascii=False) if c.acknowledgements else None,
             verification_ids=remap(c.verification_ids),
             next_year_verification_ids=remap(c.next_year_verification_ids),

@@ -492,6 +492,7 @@ class YearEndClosingRow(ArchiveModel):
     ne_fund_reversal: Money | None = None
     ne_previous_self_employment_deduction: Money | None = None
     ne_assessed_contributions: Money | None = None
+    ne_contribution_category: str | None = None
     acknowledgements: list[dict] = Field(default_factory=list)
     verification_ids: list[int] = Field(default_factory=list)
     next_year_verification_ids: list[int] = Field(default_factory=list)

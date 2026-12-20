@@ -1218,6 +1218,8 @@ export interface TaxAccountRow {
   amount: number
 }
 
+export type ContributionCategoryKey = 'full' | 'pension_only' | 'none' | 'passive'
+
 export interface ClosingTaxComputation {
   kind: 'INK2' | 'NE'
   result_after_adjustments?: number
@@ -1251,6 +1253,18 @@ export interface ClosingTaxComputation {
   loss_carried_forward: number
   rates_estimated: boolean
   ne?: Record<string, number>
+  // enskild firma: what the NE figures are built on
+  contribution_category?: {
+    key: ContributionCategoryKey
+    source: 'chosen' | 'birth_year' | 'default'
+    suggested: ContributionCategoryKey
+    deduction_rate: number
+    below_floor: boolean
+  }
+  contribution_categories?: { key: ContributionCategoryKey; label: string; contribution_rate: number }[]
+  ink1?: { row: string; point: string; label: string }
+  ne_from_previous_closing?: string | null
+  ne_overridden?: Record<string, boolean>
 }
 
 export interface ClosingTax {
@@ -1281,6 +1295,7 @@ export interface ClosingUpdateInput {
   ne_fund_reversal?: number | null
   ne_previous_self_employment_deduction?: number | null
   ne_assessed_contributions?: number | null
+  ne_contribution_category?: ContributionCategoryKey | null
 }
 
 export interface PlanLine {

@@ -66,3 +66,37 @@ def test_schablon_rate_has_a_floor_of_half_a_percent():
 def test_k2_accrual_threshold():
     assert tax_rates.k2_accrual_threshold(date(2025, 1, 1)) == 5_000
     assert tax_rates.k2_accrual_threshold(date(2026, 1, 1)) == 7_000
+
+
+def test_owner_birth_year_from_the_organisation_number():
+    today = date(2026, 12, 20)
+    assert company_forms.owner_birth_year("850312-1234", today) == 1985
+    assert company_forms.owner_birth_year("050312-1234", today) == 2005
+    assert company_forms.owner_birth_year("19370312-1234", today) == 1937
+    assert company_forms.owner_birth_year("559123-4567", today) is None  # an aktiebolag
+    assert company_forms.owner_birth_year(None, today) is None
+
+
+def test_contribution_category_by_birth_year():
+    """Skatteverket's table for 2025 and 2026: born 1938-1958 pay only ålderspensionsavgift."""
+    suggest = tax_rates.suggested_contribution_category
+    for tax_year in (2025, 2026):
+        assert suggest(1959, tax_year) == "full"
+        assert suggest(1958, tax_year) == "pension_only"
+        assert suggest(1938, tax_year) == "pension_only"
+        assert suggest(1937, tax_year) == "none"
+    assert suggest(1959, 2027) == "pension_only"  # 67 when 2027 began
+    assert suggest(None, 2026) is None and suggest(1950, 2024) is None
+
+
+def test_contribution_deduction_per_category_and_floor():
+    def deduction(surplus, key):
+        return tax_rates.contribution_deduction(Decimal(surplus), tax_rates.CONTRIBUTION_CATEGORIES[key])
+
+    assert deduction("16855", "full") == 4213
+    assert deduction("16855", "pension_only") == 1685
+    assert deduction("16855", "passive") == 3371
+    assert deduction("16855", "none") == 0
+    # no contributions are charged on less than 1 000 kr, so nothing is deducted
+    assert deduction("999", "full") == 0 and deduction("1000", "full") == 250
+    assert deduction("-5000", "full") == 0

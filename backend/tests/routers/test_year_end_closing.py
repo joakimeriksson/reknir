@@ -17,7 +17,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.verification import Verification
 from app.models.year_end_closing import YearEndClosing
-from app.services import deadline_service, fixed_asset_service, ledger_service
+from app.services import deadline_service, declaration_service, fixed_asset_service, ledger_service, sru_service
 from app.services import year_end_closing_service as svc
 from app.services.ledger_service import PostingLine
 
@@ -706,11 +706,100 @@ def test_sole_trader_cash_method_closing(client, auth_headers, db_session, ef):
     assert "#IDENTITET 198503121234" in blanketter
     assert "#UPPGIFT 7440 322500" in blanketter and "#UPPGIFT 7630 169313" in blanketter
 
+    # next year's closing starts from this year's R43
+    client.post(_url(nxt, "/start"), headers=auth_headers)
+    tax26 = client.get(_url(nxt, "/tax"), headers=auth_headers).json()["tax"]
+    assert tax26["ne"]["R40"] == 56437 and tax26["ne_from_previous_closing"] == "2025"
+    assert not tax26["ne_overridden"]["R40"]
+
     # a later payment of a booked invoice clears the receivable (cash method)
     from app.models.invoice import Invoice
 
     inv = db_session.get(Invoice, inv.id)
     assert inv.invoice_verification_id is not None
+
+
+def _ne_fields(client, fy, headers):
+    tax = client.get(_url(fy, "/tax"), headers=headers).json()["tax"]
+    ne = tax["ne"]
+    # the sums follow the form
+    assert ne["R33"] == ne["R12"] + ne["R13"] - ne["R14"] - ne["R24"] + ne["R32"]
+    assert ne["R42"] == ne["R33"] - ne["R34"] + ne["R40"] - ne["R41"]
+    assert ne["R47"] - ne["R48"] == ne["R42"] - ne["R43"]
+    return tax, ne
+
+
+def test_sole_trader_contribution_category_and_last_years_figures(client, auth_headers, db_session, ef, tmp_path):
+    from app.services import archive_export_service as export_svc
+    from app.services import archive_import_service as import_svc
+    from tests.services.test_archive_roundtrip import _fresh_session
+
+    company, fy = ef
+    client.post(_url(fy, "/start"), headers=auth_headers)
+
+    def save(**body):
+        r = client.patch(_url(fy), json=body, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return _ne_fields(client, fy, auth_headers)
+
+    def sru_file():
+        db_session.expire_all()
+        year = db_session.get(FiscalYear, fy.id)
+        decl = declaration_service.declaration(db_session, company, year, svc.get_closing(db_session, year))
+        return sru_service.blanketter_sru(
+            company, declaration_service.sru_blocks(decl), "2025P4", year.start_date, year.end_date
+        ).decode("iso-8859-1")
+
+    tax, ne = save(pfond_choice="none")
+    assert ne["R12"] == 312500 and ne["R43"] == 78125  # 25 %
+    assert tax["contribution_category"]["key"] == "full" and tax["contribution_category"]["source"] == "birth_year"
+    assert tax["ink1"]["point"] == "10.1" and tax["ne_from_previous_closing"] is None
+    assert not any(tax["ne_overridden"].values())
+
+    # every figure from last year changes the result
+    tax, ne = save(
+        previous_loss_override=12500,
+        ne_fund_reversal=20000,
+        ne_previous_self_employment_deduction=30000,
+        ne_assessed_contributions=25000,
+    )
+    assert ne["R42"] == 325000 and ne["R43"] == 81250 and ne["R47"] == 243750
+    assert all(tax["ne_overridden"].values())
+
+    tax, ne = save(ne_contribution_category="pension_only")
+    assert ne["R43"] == 32500 and tax["contribution_category"]["source"] == "chosen"
+    tax, ne = save(ne_contribution_category="none")
+    assert ne["R43"] == 0
+
+    # passive: 20 %, point 10.3 and a cross in the SRU file
+    tax, ne = save(ne_contribution_category="passive")
+    assert ne["R43"] == 65000 and tax["ink1"]["point"] == "10.3"
+    sru = sru_file()
+    assert "#UPPGIFT 7021 X\r\n" in sru and "#UPPGIFT 7714 65000" in sru and "#UPPGIFT 7630 260000" in sru
+    assert client.patch(_url(fy), json={"ne_contribution_category": "x"}, headers=auth_headers).status_code == 422
+
+    # the choice follows the company in the archive
+    path = tmp_path / "ef.zip"
+    export_svc.export_archive(db_session, path, scope="company", company_ids=[company.id], uploads_dir=tmp_path)
+    target = _fresh_session()
+    import_svc.load_archive(target, import_svc.verify_archive(path), uploads_target=tmp_path / "u2", import_users=False)
+    target.commit()
+    assert target.query(YearEndClosing).one().ne_contribution_category == "passive"
+
+    # empty gives Reknir's suggestion back
+    tax, ne = save(ne_contribution_category=None)
+    assert tax["contribution_category"]["key"] == "full"
+    assert "#UPPGIFT 7021" not in sru_file()
+
+    # under 1 000 kr no contributions are charged: nothing is deducted
+    tax, ne = save(ne_assessed_contributions=349001)
+    assert ne["R42"] == 999 and ne["R43"] == 0 and ne["R47"] == 999 and tax["contribution_category"]["below_floor"]
+    tax, ne = save(ne_assessed_contributions=349000)
+    assert ne["R42"] == 1000 and ne["R43"] == 250 and not tax["contribution_category"]["below_floor"]
+
+    # a deficit goes to R48 and point 10.2
+    tax, ne = save(ne_assessed_contributions=360000)
+    assert ne["R42"] == -10000 and ne["R48"] == 10000 and ne["R47"] == 0 and tax["ink1"]["point"] == "10.2"
 
 
 def test_sole_trader_needs_a_calendar_year(client, auth_headers, db_session, factory, test_user):

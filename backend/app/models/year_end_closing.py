@@ -53,6 +53,8 @@ class YearEndClosing(Base):
     ne_fund_reversal = Column(Numeric(15, 2), nullable=True)  # R32
     ne_previous_self_employment_deduction = Column(Numeric(15, 2), nullable=True)  # R40
     ne_assessed_contributions = Column(Numeric(15, 2), nullable=True)  # R41
+    # tax_rates.CONTRIBUTION_CATEGORIES; empty = suggested from the owner's birth year (R43)
+    ne_contribution_category = Column(String(20), nullable=True)
 
     acknowledgements = Column(Text, nullable=True)  # JSON: [{code, note, user, at}]
 

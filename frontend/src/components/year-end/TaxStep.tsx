@@ -6,6 +6,8 @@ import type { ClosingOverview, ClosingTax, ClosingUpdateInput } from '@/types'
 import { getErrorMessage } from '@/utils/errors'
 import { formatAmount, formatKr, parseAmount } from '@/utils/format'
 import Chip from './Chip'
+import FundChoice from './FundChoice'
+import NeDeclarationSection from './NeDeclarationSection'
 import StepFooter from './StepFooter'
 import { longDate, nextDay } from './helpers'
 
@@ -69,13 +71,11 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
   const ef = overview.profile?.form === 'sole_trader'
   const { showToast } = useToast()
   const [data, setData] = useState<ClosingTax | null>(null)
-  const [customText, setCustomText] = useState('')
 
   const load = useCallback(async () => {
     try {
       const r = await yearEndApi.tax(fy.id)
       setData(r.data)
-      if (r.data.tax.allocation_choice === 'custom') setCustomText(String(r.data.tax.allocation).replace('.', ','))
     } catch (err) {
       showToast(getErrorMessage(err, 'Kunde inte räkna fram skatten'), 'error')
     }
@@ -98,56 +98,7 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
   const t = data.tax
   const nextStart = longDate(nextDay(fy.end_date))
 
-  const allocationChoice = (
-    <fieldset className="space-y-2">
-      <legend className="font-medium text-gray-900">Avsättning för {fy.label}</legend>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="radio"
-          name="pfond"
-          checked={t.allocation_choice === 'max'}
-          onChange={() => update({ pfond_choice: 'max' })}
-        />
-        Största möjliga: {formatKr(t.max_allocation)}
-      </label>
-      <label className="flex flex-wrap items-center gap-2 text-sm">
-        <input
-          type="radio"
-          name="pfond"
-          checked={t.allocation_choice === 'custom'}
-          onChange={() => {
-            const amount = parseAmount(customText) ?? t.allocation
-            update({ pfond_choice: 'custom', pfond_amount: amount })
-          }}
-        />
-        Annat belopp
-        <input
-          aria-label="Eget belopp till periodiseringsfond"
-          inputMode="decimal"
-          value={customText}
-          onChange={(e) => setCustomText(e.target.value)}
-          onBlur={() => {
-            const amount = parseAmount(customText)
-            if (amount !== null) update({ pfond_choice: 'custom', pfond_amount: amount })
-          }}
-          className="input w-32 py-1 text-right font-mono"
-        />
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="radio"
-          name="pfond"
-          checked={t.allocation_choice === 'none'}
-          onChange={() => update({ pfond_choice: 'none' })}
-        />
-        Ingen avsättning
-      </label>
-    </fieldset>
-  )
-
   if (ef && t.ne) {
-    const ne = t.ne
-    const neDeadline = overview.deadlines.find((d) => d.kind === 'ne')
     return (
       <div className="space-y-6">
         <p className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
@@ -193,68 +144,7 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
           </section>
         )}
 
-        <section className="card space-y-4" aria-labelledby="ne-title">
-          <h2 id="ne-title" className="text-lg font-semibold text-gray-900">
-            Görs i deklarationen, inte här
-          </h2>
-          <p className="text-sm text-gray-700">
-            För en enskild firma väljer du skatteplaneringen i NE-bilagan. Inget av detta bokförs. Periodiseringsfond får
-            vara högst 30 % av överskottet. Expansionsfond och räntefördelning görs direkt i deklarationen om du vill.
-          </p>
-          {allocationChoice}
-          <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
-            <label className="flex flex-col gap-1">
-              <span className="font-medium">Återföring av periodiseringsfond (R32)</span>
-              <OverrideInput
-                id="ne-r32"
-                label="Återföring av periodiseringsfond"
-                value={ne.R32}
-                overridden={ne.R32 !== 0}
-                onSave={(v) => update({ ne_fund_reversal: v })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="font-medium">Förra årets avdrag för egenavgifter (R40)</span>
-              <OverrideInput
-                id="ne-r40"
-                label="Förra årets avdrag för egenavgifter"
-                value={ne.R40}
-                overridden={ne.R40 !== ne.R40_auto}
-                onSave={(v) => update({ ne_previous_self_employment_deduction: v })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="font-medium">Påförda egenavgifter enligt slutskattebesked (R41)</span>
-              <OverrideInput
-                id="ne-r41"
-                label="Påförda egenavgifter"
-                value={ne.R41}
-                overridden={ne.R41 !== 0}
-                onSave={(v) => update({ ne_assessed_contributions: v })}
-              />
-            </label>
-          </div>
-          <dl className="divide-y divide-gray-100 text-sm">
-            {[
-              ['Överskott enligt bokslutet (R12)', ne.R12],
-              ['Avsättning till periodiseringsfond (R34)', -ne.R34],
-              ['Schablonavdrag för egenavgifter, 25 % (R43)', -ne.R43],
-            ].map(([label, value]) => (
-              <div key={label as string} className="flex justify-between py-2">
-                <dt>{label}</dt>
-                <dd className="font-mono">{formatKr(value as number)}</dd>
-              </div>
-            ))}
-            <div className="flex justify-between py-2 font-semibold">
-              <dt>{ne.R48 ? 'Underskott (R48)' : 'Överskott till inkomstdeklarationen (R47)'}</dt>
-              <dd className="font-mono">{formatKr(ne.R48 ? -ne.R48 : ne.R47)}</dd>
-            </div>
-          </dl>
-          <p className="text-sm text-gray-600">
-            NE-bilagans fält fylls i från bokföringen när bokslutet är klart.
-            {neDeadline && ` Deklarationen lämnas senast ${longDate(neDeadline.due)}.`}
-          </p>
-        </section>
+        <NeDeclarationSection overview={overview} tax={t} onUpdate={update} />
 
         <StepFooter onBack={onBack} onNext={onNext} nextLabel="Nästa: Granska" />
       </div>
@@ -397,7 +287,7 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
             och beskattas senast det sjätte året efter. Så länge den finns tas en liten schablonintäkt upp till
             beskattning varje år.
           </p>
-          {allocationChoice}
+          <FundChoice legend={`Avsättning för ${fy.label}`} tax={t} onUpdate={update} />
           {t.allocation > 0 && (
             <p className="text-sm text-gray-600">
               Bokförs: debet 8811 Avsättning till periodiseringsfond, kredit {t.fund_account} Periodiseringsfond{' '}

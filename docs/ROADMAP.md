@@ -234,7 +234,8 @@
   - [x] Bokslutsdispositioner (periodiseringsfond) och bolagsskatt
   - [x] Avstämning och checklista per år
   - [ ] Årsredovisning enligt K2
-  - [ ] Expansionsfond och räntefördelning (enskild firma)
+  - [ ] Enskild firma: räntefördelning, expansionsfond och egna pensionspremier (NE R30–R31, R36–R39)
+  - [ ] Enskild firma: lista över periodiseringsfonder per år, med påminnelse om återföring
 
 - [ ] **Skattedeklarationer**
   - [x] Underlag till INK2, INK2R och INK2S (aktiebolag) och NE (enskild firma)

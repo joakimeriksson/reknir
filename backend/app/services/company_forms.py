@@ -25,6 +25,7 @@ Enskild firma (enskild näringsidkare)
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from app.models.company import Company, CompanyForm
@@ -161,6 +162,18 @@ def suggest_company_form(org_number: str | None) -> CompanyForm | None:
     if digits[0] == "5":
         return CompanyForm.LIMITED_COMPANY
     return None
+
+
+def owner_birth_year(org_number: str | None, today: date | None = None) -> int | None:
+    """The sole trader's birth year, when the organisation number is a personnummer."""
+    digits = "".join(ch for ch in (org_number or "") if ch.isdigit())
+    if len(digits) == 12:
+        return int(digits[:4]) if digits[4] in "01" else None
+    if len(digits) != 10 or digits[2] not in "01":
+        return None
+    year = int(digits[:2])
+    current = (today or date.today()).year
+    return 1900 + year if year > current % 100 else 2000 + year
 
 
 def effective_form(company: Company) -> CompanyForm | None:

@@ -70,8 +70,52 @@ RATES: dict[int, TaxRates] = {
     ]
 }
 
-# Schablonavdrag for egenavgifter in the NE appendix (R43): 25 % of the surplus
-SELF_EMPLOYMENT_DEDUCTION_RATE = Decimal("0.25")
+
+@dataclass(frozen=True)
+class ContributionCategory:
+    """A row in Skatteverket's table "Avgift och schablonavdrag" for a sole trader."""
+
+    key: str
+    label: str
+    contribution_rate: Decimal  # egenavgifter, or särskild löneskatt for a passive business
+    deduction_rate: Decimal  # schablonavdrag, NE R43
+
+
+# The same percentages for the income years 2025 and 2026
+CONTRIBUTION_CATEGORIES: dict[str, ContributionCategory] = {
+    c.key: c
+    for c in [
+        ContributionCategory("full", "Aktiv firma, full avgift", _D("0.2897"), _D("0.25")),
+        ContributionCategory("pension_only", "Aktiv firma, bara ålderspensionsavgift", _D("0.1021"), _D("0.10")),
+        ContributionCategory("none", "Aktiv firma, född 1937 eller tidigare", _D("0"), _D("0")),
+        ContributionCategory("passive", "Passiv firma, särskild löneskatt", _D("0.2426"), _D("0.20")),
+    ]
+}
+
+# "Du betalar inte egenavgifter om avgiftsunderlaget understiger 1 000 kronor"
+# (Skatteverket). R43 covers the year's contributions, so it is then zero.
+CONTRIBUTION_FLOOR = Decimal("1000")
+
+
+def suggested_contribution_category(birth_year: int | None, tax_year: int) -> str | None:
+    """The table's row for an active business by birth year; None when it cannot be told.
+
+    Only the ålderspensionsavgift is paid by someone who had turned 66 (income
+    year 2025) or 67 (from 2026) when the year began.
+    """
+    if birth_year is None or tax_year < 2025:
+        return None
+    if birth_year <= 1937:
+        return "none"
+    age_limit = 67 if tax_year >= 2026 else 66
+    return "pension_only" if birth_year <= tax_year - 1 - age_limit else "full"
+
+
+def contribution_deduction(surplus: Decimal, category: ContributionCategory) -> Decimal:
+    """NE R43, the schablonavdrag on the surplus in R42, in whole kronor (rounded down)."""
+    if surplus < CONTRIBUTION_FLOOR:
+        return Decimal("0")
+    return (surplus * category.deduction_rate).quantize(Decimal("1"), rounding=ROUND_DOWN)
 
 
 def rates_for_year(year: int) -> TaxRates:

@@ -473,7 +473,8 @@ class CompanyExporter:
                 [
                     "id", "fiscal_year_id", "status", "current_step", "series", "pfond_choice", "pfond_amount",
                     "non_deductible_override", "tax_free_override", "previous_loss_override", "ne_fund_reversal",
-                    "ne_previous_self_employment_deduction", "ne_assessed_contributions", "period_lock_id",
+                    "ne_previous_self_employment_deduction", "ne_assessed_contributions", "ne_contribution_category",
+                    "period_lock_id",
                     "completed_at", "completed_by", "declaration_filed_on", "annual_report_filed_on",
                     "meeting_date", "dividend", "appropriation_verification_id", "created_at", "updated_at",
                 ],
