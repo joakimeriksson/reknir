@@ -454,6 +454,6 @@
 
 ---
 
-**Senast uppdaterad:** 2026-12-19
-**Version:** 1.3.5
+**Senast uppdaterad:** 2026-12-20
+**Version:** 1.3.6
 **Status:** Funktionell MVP - lämplig för testning och utveckling, ej för produktionsdrift ännu

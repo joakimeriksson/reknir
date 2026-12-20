@@ -10,6 +10,8 @@ Modern, self-hosted bookkeeping system for Swedish businesses with full BAS kont
 - Supplier invoices with attachment support
 - Employee expense management with receipt uploads
 - VAT reporting (momsrapport)
+- Year-end closing (årsbokslut) for aktiebolag and enskild firma, with INK2/NE figures and SRU files
+- Fixed asset register (anläggningsregister) with depreciation
 - Balance sheet, income statement, general ledger, aging analysis and cash flow
 - SIE4 import/export for integration with other accounting software
 - AI bookkeeping assistant powered by Ollama (local LLM)

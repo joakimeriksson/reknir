@@ -968,10 +968,21 @@ BSD 3-Clause License - Se LICENSE-filen i projektets rot.
 
 ---
 
-**Version:** 1.3.5
-**Senast uppdaterad:** 2026-11-17
+**Version:** 1.3.6
+**Senast uppdaterad:** 2026-12-20
 
 ## Ändringslogg
+
+### v1.3.6 (2026-12-20)
+- ✅ Årsbokslut för aktiebolag och enskild firma (Bokslut, `/year-end`)
+  - Guide i fem steg: kontroll, justeringar, skatt/eget kapital, granska och slutför
+  - Periodiseringar, semesterlöneskuld, varulager, avskrivningar, periodiseringsfond och skatt bokförs som verifikationer
+  - Underlag för INK2 och NE samt SRU-filer till Skatteverket
+  - Årets resultat förs till nästa år, med ingående balanser. En administratör kan öppna ett slutfört bokslut igen
+- ✅ Anläggningsregister med avskrivningsplan, försäljning och utrangering (`/fixed-assets`)
+- ✅ Bolagsform på företaget, som styr bokslut, deklaration och deadlines
+- ✅ Fix: företagslistan laddas när en användare loggar in
+- Databasmigreringar: 033–037
 
 ### v1.3.5 (2026-11-17)
 - ✅ Inställningarna uppdelade i tre
