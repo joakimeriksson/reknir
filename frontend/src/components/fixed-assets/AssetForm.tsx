@@ -52,19 +52,33 @@ export default function AssetForm({
   const [openingText, setOpeningText] = useState(amountText(initial?.opening_accumulated_depreciation))
   const [openingAsOf, setOpeningAsOf] = useState(initial?.opening_accumulated_as_of ?? '')
   const [error, setError] = useState<string | null>(null)
+  // An asset stays on the account its purchase is booked on, also when that isn't the category's own (1221)
+  const [bookedOn, setBookedOn] = useState<{ asset: number; accumulated: number } | null>(() => {
+    if (!initial) return null
+    const own = categories.find((c) => c.key === initial.category)
+    const differs = own?.asset_account !== initial.asset_account || own?.accumulated_account !== initial.accumulated_account
+    return differs || initial.purchase_verification_id
+      ? { asset: initial.asset_account, accumulated: initial.accumulated_account }
+      : null
+  })
 
+  const selectedCategory = categories.find((c) => c.key === category)
   const cost = parseAmount(costText)
   const lifeMonths = lifeChoice === 'other' ? Number(lifeMonthsText) : Number(lifeChoice)
 
   const pickCandidate = (id: number | null) => {
     setPurchaseId(id)
+    if (locked) return
     const candidate = candidates.find((c) => c.verification_id === id)
-    if (!candidate || locked) return
+    if (candidate) setBookedOn({ asset: candidate.account_number, accumulated: candidate.accumulated_account })
+    else if (initial && id && id === initial.purchase_verification_id)
+      setBookedOn({ asset: initial.asset_account, accumulated: initial.accumulated_account })
+    else setBookedOn(null)
+    if (!candidate) return
     if (!acquisitionDate) setAcquisitionDate(candidate.transaction_date)
     if (!costText) setCostText(amountText(candidate.amount))
     if (!name) setName(candidate.description)
-    const match = categories.find((c) => c.asset_account === candidate.account_number)
-    if (match) setCategory(match.key)
+    setCategory(candidate.category)
   }
 
   const submit = (e: React.FormEvent) => {
@@ -85,6 +99,7 @@ export default function AssetForm({
       name: name.trim(),
       description: description.trim() || null,
       category,
+      ...(bookedOn && { asset_account: bookedOn.asset, accumulated_account: bookedOn.accumulated }),
       acquisition_date: acquisitionDate,
       acquisition_cost: cost,
       residual_value: residual,
@@ -124,6 +139,12 @@ export default function AssetForm({
             </option>
           ))}
         </select>
+        {bookedOn && selectedCategory && bookedOn.asset !== selectedCategory.asset_account && (
+          <p className="mt-1 text-xs text-gray-500">
+            Tillgången ligger kvar på {bookedOn.asset}, där inköpet är bokfört. Avskrivningen bokförs på{' '}
+            {selectedCategory.expense_account} och {bookedOn.accumulated}.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -155,6 +176,12 @@ export default function AssetForm({
               disabled={locked}
               onChange={(e) => setLifeMonthsText(e.target.value.replace(/\D/g, ''))}
             />
+          )}
+          {!locked && lifeMonths > 0 && lifeMonths < 60 && (
+            <p className="mt-1 text-xs text-gray-500">
+              Kortare tid än fem år kan ge en större avskrivning än skattereglerna tillåter. Då får du inte dra av hela
+              beloppet i deklarationen.
+            </p>
           )}
         </div>
         <div>

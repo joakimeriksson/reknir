@@ -477,8 +477,12 @@ och modellerna i `models/fixed_asset.py`.
   (förval 60, alltså fem år som K2 tillåter). Varje år avrundas till hela kronor från det ackumulerade beloppet,
   så att åren tillsammans blir exakt det avskrivningsbara beloppet.
 - Tillgångar från ett tidigare system: ingående ackumulerad avskrivning per ett datum
-- Avstämning mellan register och huvudbok per kontopar. Inköp på tillgångskonton som inte finns i registret
-  visas som förslag (`purchase-candidates`).
+- Avstämning mellan register och huvudbok per konto. Alla 12xx-konton som skrivs av räknas med, även sådana utan
+  egen kategori (t.ex. 1221). Pågående anläggningar och förskott (128x), konst (1291) och djur (1292) räknas inte.
+- Inköp på tillgångskonton som inte finns i registret visas som förslag (`purchase-candidates`). Tillgången ligger
+  kvar på kontot där inköpet är bokfört, så ett inköp på 1221 får 1221/1229/7832.
+- Immateriella tillgångar (10xx) och ombyggnad av hyrd lokal (112x) har ingen kategori. Bokslutet varnar om de har
+  ett värde kvar men ingen avskrivning är bokförd (`outside_register`).
 - Bokslutet bokför årets avskrivning och sparar den per tillgång och år i `fixed_asset_depreciations`.
   Ekonomiska fält låses när en avskrivning är bokförd, och tillgången kan då inte tas bort.
 - Försäljning eller utrangering bokförs direkt: avskrivning t.o.m. månaden före, tillgången bokas ur,
@@ -510,10 +514,13 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
    kommentar (`run_checks`):
    - Stoppar: året är inte slut, bolagsform saknas, enskild firma utan kalenderår, föregående år öppet,
      IB ≠ föregående års UB, oförklarade luckor, verifikationer som inte balanserar, resultatet redan bokfört
-     på 8999, skatt (89xx) eller periodiseringsfond (881x) bokförd i en enskild firma, bank- eller kassasaldo som saknas eller avviker från kontoutdraget, kontantmetodens obetalda
-     fakturor inte bokförda, nästa år stängt.
+     på 8999, förra årets resultat kvar på 2099 (aktiebolag), skatt (89xx) eller
+     periodiseringsfond (881x) bokförd i en enskild firma, bank- eller kassasaldo som saknas eller avviker från
+     kontoutdraget, kontantmetodens obetalda fakturor inte bokförda, nästa år stängt.
    - Varningar: moms kvar på 26xx, utkast, reskontran stämmer inte med 1510/2440, negativ kassa, föregående
-     års resultat inte disponerat (2098), registret stämmer inte med huvudboken, skattekontot avviker, skatt
+     års resultat inte disponerat (2098), registret stämmer inte med huvudboken, ingen avskrivning på tillgångar
+     som registret inte räknar på, saldo på ett lagerkonto som bokslutet inte använder, löner eller saldo på 2920
+     utan semesterlöneskuld, skattekontot avviker, skatt
      redan bokförd på 89xx i ett aktiebolag, och sådant som Reknir inte räknar på i deklarationen:
      byggnader och mark, aktieförsäljning, utdelning, nedskrivning av placeringar, handelsbolag,
      pensionsavsättningar och ersättningsfond (`tax_accounts.UNSUPPORTED`).
@@ -521,11 +528,14 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
      punkter (`year_end_checklist_items`).
 2. **Justeringar**: avskrivningar från anläggningsregistret och periodiseringar:
    - förutbetalda och upplupna kostnader och intäkter (17xx/29xx), som återförs första dagen nästa år
-   - semesterlöneskuld (2920, med sociala avgifter på 7510/2940)
-   - varulager (1460/4960)
+   - semesterlöneskuld (2920, med sociala avgifter på 7519/2940)
+   - varulager på kontot som företaget redan använder, annars 1460: 1410/4910, 1420/4920, 1440/4940, 1450/4950 eller
+     1460/4960 (`STOCK_ACCOUNTS`)
 
    Semesterlöneskuld och lager anges som saldo, och bara förändringen bokförs. Gränsen för vad som behöver
-   periodiseras (5 000 kr, 7 000 kr från räkenskapsår 2026) visas i steget.
+   periodiseras visas i steget (`tax_rates.accrual_limit`). Den gäller hela fakturan eller avtalet, inte den del som
+   flyttas. Aktiebolag (K2): 7 000 kr för år som börjar 2026 eller senare, och för ett förlängt första år som börjar
+   efter 30 juni 2025 och slutar 31 december 2026 eller senare, annars 5 000 kr. Enskild firma: 5 000 kr.
 3. **Skatt och resultat**:
    - Båda: ej avdragsgilla kostnader och skattefria intäkter hittas på kontots namn och BAS-nummer
      (`tax_accounts.py`). Användaren kan bocka bort ett konto och lägga till ett eget belopp. Beloppet läggs
@@ -537,6 +547,8 @@ per år (bolagsskatt, statslåneränta, prisbasbelopp, K2-gräns, egenavgifter) 
      resultatet avrundat nedåt till hela tiotal kronor. Schablonintäkten justeras när räkenskapsåret inte är
      tolv månader. Den äldsta fonden återförs alltid först. Uppräkningen följer när fondens räkenskapsår
      började: före 2019 106 %, 2019–2020 104 %, därefter 100 %.
+   - Aktiebolag: varningen om kontrollbalansräkning räknar eget kapital med den del av de obeskattade reserverna
+     som är kvar efter bolagsskatt (25 kap. 14 § aktiebolagslagen).
    - Enskild firma: ingen skatt eller periodiseringsfond bokförs. Användaren fyller i uppgifterna från förra
      årets deklaration och väljer periodiseringsfond (högst 30 %) och kategori för egenavgifter. Sedan visas
      NE-bilagans sida 2 i blankettens ordning, med punkten på Inkomstdeklaration 1 (10.1–10.4).
@@ -563,6 +575,7 @@ Sedan händer följande:
 - Nästa år skapas om det saknas, och dess IB sätts från årets UB.
 - Första dagen nästa år återförs periodiseringarna och resultatet förs om: 2099 → 2098 (aktiebolag) eller
   2011–2019 → 2010 (enskild firma).
+  Har användaren redan flyttat något för hand på nästa år bokförs bara det som återstår (`moved_in_next_year`).
 - Till sist kontrolleras att nästa års IB är lika med årets UB.
 
 **Kontantmetoden:** obetalda kund- och leverantörsfakturor bokförs per faktura på årets sista dag. Det görs
@@ -622,6 +635,9 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
 - expansionsfond, räntefördelning och egna pensionspremier (enskild firma). Negativ räntefördelning är
   tvingande, och guiden hänvisar till Skatteverkets hjälpblankett SKV 2196
 - en lista över periodiseringsfonder per år för enskild firma
+- skattereglernas gräns för avskrivning (30- och 20-procentsregeln). Med fem års avskrivning håller sig planen under
+  gränsen, men kortare tid eller en försäljning med stor förlust kan hamna över utan att Reknir varnar
+- nedskrivningar i anläggningsregistret. De bokförs i steg 2 med Annan justering (7730/1228)
 - handelsbolag och föreningar
 
 NE-rad R3 (bil- och bostadsförmån) fyller Reknir inte i. Uppgifter som inte finns i bokföringen anges i steg 3:

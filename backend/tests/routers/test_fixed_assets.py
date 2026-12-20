@@ -297,3 +297,83 @@ def test_other_companies_cannot_see_the_register(client, auth_headers, factory, 
         "/api/fixed-assets/", params={"company_id": other.id, "fiscal_year_id": other_fy.id}, headers=auth_headers
     )
     assert r.status_code == 403
+
+
+def test_asset_bought_on_another_12xx_account_stays_there(client, auth_headers, db_session, books):
+    """1221 has no category of its own: the purchase is proposed, and without an asset
+    in the register the reconciliation says so (no depreciation would be booked)."""
+    company, fy = books
+    for number, name in [(1221, "Inventarier"), (1280, "Pågående nyanläggningar"), (1291, "Konst")]:
+        db_session.add(
+            Account(
+                company_id=company.id,
+                fiscal_year_id=fy.id,
+                account_number=number,
+                name=name,
+                account_type=AccountType.ASSET,
+                opening_balance=0,
+                current_balance=0,
+            )
+        )
+    db_session.commit()
+    for number, amount in [(1221, "60000"), (1280, "9000"), (1291, "7000")]:
+        ledger_service.post_verification(
+            db_session,
+            company_id=company.id,
+            fiscal_year=fy,
+            series="A",
+            transaction_date=date(2025, 1, 2),
+            description=f"Inköp {number}",
+            lines=[PostingLine(number, debit=Decimal(amount)), PostingLine(1930, credit=Decimal(amount))],
+        )
+    db_session.commit()
+    params = {"company_id": company.id, "fiscal_year_id": fy.id}
+
+    candidates = client.get("/api/fixed-assets/purchase-candidates", params=params, headers=auth_headers).json()
+    assert [(c["account_number"], c["category"], c["accumulated_account"]) for c in candidates] == [
+        (1221, "inventarier", 1229)
+    ]
+    register = client.get("/api/fixed-assets/", params=params, headers=auth_headers).json()
+    rows = {r["account_number"]: r for r in register["reconciliation"]}
+    assert rows[1221]["ledger"] == 60000 and rows[1221]["register"] == 0
+    assert 1280 not in rows and 1291 not in rows
+
+    asset = _asset(
+        client,
+        auth_headers,
+        company,
+        name="Svarv",
+        acquisition_date="2025-01-02",
+        acquisition_cost="60000",
+        purchase_verification_id=candidates[0]["verification_id"],
+        asset_account=1221,
+        accumulated_account=1229,
+    )
+    assert (asset["asset_account"], asset["accumulated_account"], asset["expense_account"]) == (1221, 1229, 7832)
+    register = client.get("/api/fixed-assets/", params=params, headers=auth_headers).json()
+    assert {r["account_number"]: r["difference"] for r in register["reconciliation"]}[1221] == 0
+    assert fas.pending_depreciation(db_session, company.id, fy)[0][1] == Decimal("12000")
+
+
+def test_category_and_accounts_for_a_purchase():
+    assert fas.accounts_for_purchase(1250) == fas.CATEGORIES["datorer"]
+    for number, key, accumulated in [
+        (1211, "maskiner", 1219),
+        (1226, "inventarier", 1229),
+        (1231, "inventarier", 1239),
+    ]:
+        category = fas.accounts_for_purchase(number)
+        assert (category.key, category.asset_account, category.accumulated_account) == (key, number, accumulated)
+
+
+def test_assets_outside_the_register():
+    """Immateriella tillgångar and ombyggnad av hyrd lokal: the user books the depreciation."""
+    balances = {1040: Decimal("50000"), 1049: Decimal("-10000"), 1120: Decimal("30000"), 1130: Decimal("900000")}
+    found = fas.outside_register(balances)
+    assert [(i["accounts"], i["book_value"], i["expense_account"], i["accumulated_account"]) for i in found] == [
+        ([1040], Decimal("40000"), 7810, 1049),
+        ([1120], Decimal("30000"), 7840, 1129),
+    ]
+    # booked this year, or nothing left
+    assert [i["accounts"] for i in fas.outside_register({**balances, 7814: Decimal("10000")})] == [[1120]]
+    assert fas.outside_register({1040: Decimal("50000"), 1049: Decimal("-50000")}) == []

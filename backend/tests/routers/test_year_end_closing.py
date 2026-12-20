@@ -1114,3 +1114,301 @@ def test_closing_survives_an_archive_roundtrip(client, auth_headers, db_session,
     assert target.query(FixedAsset).count() == 3 and target.query(FixedAssetDepreciation).count() == 3
     imported = {v.id for v in target.query(Verification)}
     assert set(closing.get_list("all_verification_ids")) <= imported
+
+
+# ---------------------------------------------------------------------------
+# what is left from last year, moved by hand, or easy to forget
+# ---------------------------------------------------------------------------
+
+
+def _checks(client, headers, fy) -> dict:
+    data = client.get(_url(fy, "/checks"), headers=headers).json()
+    return {c["code"]: c for c in data["checks"]}
+
+
+def _next_year(db, company, year=2026) -> FiscalYear:
+    nxt = FiscalYear(
+        company_id=company.id, year=year, label=str(year), start_date=date(year, 1, 1), end_date=date(year, 12, 31)
+    )
+    db.add(nxt)
+    db.commit()
+    return nxt
+
+
+def _balances(db, company, year) -> dict[int, Decimal]:
+    db.expire_all()
+    fy = db.query(FiscalYear).filter(FiscalYear.company_id == company.id, FiscalYear.year == year).one()
+    return svc.fiscal_year_service.closing_balances(db, fy)
+
+
+def _complete(client, headers, fy):
+    for check in client.get(_url(fy, "/checks"), headers=headers).json()["checks"]:
+        if check["severity"] == "warning":
+            r = client.post(
+                _url(fy, "/acknowledgements"), json={"code": check["code"], "note": "Kontrollerat"}, headers=headers
+            )
+            assert r.status_code in (200, 201), r.text
+    r = client.post(_url(fy, "/complete"), json={"confirm": True}, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_last_years_result_left_on_2099_stops_the_closing(client, auth_headers, db_session, ab):
+    """E.g. imported books: the result was never moved to 2098."""
+    company, fy = ab
+    _account(db_session, company, fy, 2099, "Årets resultat", "-40000")
+    db_session.query(Account).filter_by(fiscal_year_id=fy.id, account_number=2091).one().opening_balance = D("-89300")
+    db_session.commit()
+    _prepare(client, auth_headers, fy)
+    check = _checks(client, auth_headers, fy)["previous_result_on_2099"]
+    assert check["severity"] == "blocking"
+    assert "debet 2099, kredit 2098, 40 000 kr" in check["detail"]
+    assert client.post(_url(fy, "/complete"), json={"confirm": True}, headers=auth_headers).status_code == 400
+
+    _account(db_session, company, fy, 2098, "Vinst eller förlust från föregående år")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 6, 30),
+        [PostingLine(2099, debit=D("40000")), PostingLine(2098, credit=D("40000"))],
+    )
+    db_session.commit()
+    checks = _checks(client, auth_headers, fy)
+    assert "previous_result_on_2099" not in checks
+    assert checks["previous_result"]["severity"] == "warning"  # the årsstämma's decision is still to be booked
+    _complete(client, auth_headers, fy)
+    assert _balances(db_session, company, 2025)[2099] == D("-133130")  # only this year's result
+
+
+def test_a_result_booked_by_hand_is_not_mistaken_for_last_years(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 2099, "Årets resultat")
+    _account(db_session, company, fy, 8999, "Årets resultat")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 12, 31),
+        [PostingLine(8999, debit=D("1000")), PostingLine(2099, credit=D("1000"))],
+    )
+    db_session.commit()
+    _prepare(client, auth_headers, fy)
+    checks = _checks(client, auth_headers, fy)
+    assert checks["manual_result"]["severity"] == "blocking" and "previous_result_on_2099" not in checks
+
+
+@pytest.mark.parametrize("by_hand, moved_by_closing", [("133130", None), ("100000", 33130), ("140000", 6870)])
+def test_result_moved_by_hand_in_the_next_year_is_not_moved_twice(
+    client, auth_headers, db_session, ab, by_hand, moved_by_closing
+):
+    company, fy = ab
+    nxt = _next_year(db_session, company)
+    _account(db_session, company, nxt, 2099, "Årets resultat")
+    _account(db_session, company, nxt, 2098, "Vinst eller förlust från föregående år")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        nxt,
+        date(2026, 1, 1),
+        [PostingLine(2099, debit=D(by_hand)), PostingLine(2098, credit=D(by_hand))],
+    )
+    db_session.commit()
+    _prepare(client, auth_headers, fy)
+    plan = client.get(_url(fy, "/plan"), headers=auth_headers).json()
+    carried = [e["amount"] for e in plan["next_year_entries"] if e["key"] == "carry_result"]
+    assert carried == ([moved_by_closing] if moved_by_closing else [])
+    assert any("2099 är redan flyttat i 2026" in note for note in plan["notes"])
+    _complete(client, auth_headers, fy)
+    after = _balances(db_session, company, 2026)
+    assert after[2099] == 0 and after[2098] == D("-133130")
+
+
+def test_reopening_does_not_look_like_a_transfer_by_hand(client, auth_headers, admin_auth_headers, db_session, ab):
+    company, fy = ab
+    _prepare(client, auth_headers, fy)
+    _complete(client, auth_headers, fy)
+    r = client.post(_url(fy, "/reopen"), json={"reason": "Glömd faktura"}, headers=admin_auth_headers)
+    assert r.status_code == 200, r.text
+    _complete(client, auth_headers, fy)
+    after = _balances(db_session, company, 2026)
+    assert after[2099] == 0 and after[2098] == D("-133130")
+
+
+def test_sole_trader_equity_moved_by_hand(client, auth_headers, db_session, ef):
+    """The result and last year's withdrawals are already moved; the new year's own
+    withdrawals are posted against the bank and have nothing to do with it."""
+    company, fy = ef
+    nxt = _next_year(db_session, company)
+    for number in (1930, 2010, 2013, 2019):
+        _account(db_session, company, nxt, number, svc.account_service.default_name(number))
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        nxt,
+        date(2026, 1, 1),
+        [PostingLine(2010, debit=D("240000")), PostingLine(2013, credit=D("240000"))],
+    )
+    _post(
+        db_session,
+        company,
+        nxt,
+        date(2026, 1, 1),
+        [PostingLine(2019, debit=D("312500")), PostingLine(2010, credit=D("312500"))],
+    )
+    _post(
+        db_session,
+        company,
+        nxt,
+        date(2026, 2, 1),
+        [PostingLine(2013, debit=D("5000")), PostingLine(1930, credit=D("5000"))],
+    )
+    db_session.commit()
+    assert client.post(_url(fy, "/start"), headers=auth_headers).status_code == 200
+    plan = client.get(_url(fy, "/plan"), headers=auth_headers).json()
+    entry = next(e for e in plan["next_year_entries"] if e["key"] == "carry_result")
+    assert [(line["account_number"], line["debit"], line["credit"]) for line in entry["lines"]] == [
+        (2018, 10000, 0),
+        (2010, 0, 10000),
+    ]
+    assert any("2013, 2019 är redan flyttat" in note for note in plan["notes"])
+
+
+def test_left_to_carry():
+    left = svc.left_to_carry
+    assert left(D("-100"), D("0"), True) == D("-100")
+    assert left(D("-100"), D("120"), True) == D("20")  # moved too much: the result account still ends at zero
+    assert left(D("50"), D("-20"), False) == D("30")
+    assert left(D("50"), D("-110"), False) == 0  # the new year's withdrawals were moved as well
+    assert left(D("50"), D("-50"), False) == 0
+
+
+def test_stock_follows_the_account_the_company_uses(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 1410, "Lager av råvaror", "25000")
+    db_session.query(Account).filter_by(fiscal_year_id=fy.id, account_number=2091).one().opening_balance = D("-154300")
+    db_session.commit()
+    view = _prepare(client, auth_headers, fy)
+    kind = next(k for k in view["kinds"] if k["key"] == "inventory")
+    assert (kind["debit_account"], kind["credit_account"]) == (1410, 4910)
+    assert kind["posting"] == "1410 Lager · 4910 Förändring"
+    assert view["balances"]["1410"] == 25000 and view["balances"]["1460"] == 0
+    assert "stock_accounts" not in _checks(client, auth_headers, fy)
+
+    body = {
+        "kind": "inventory",
+        "description": "Lager",
+        "debit_account": 1410,
+        "credit_account": 4960,
+        "amount": "30000",
+    }
+    r = client.post(_url(fy, "/adjustments"), json=body, headers=auth_headers)
+    assert r.status_code == 400 and "1410/4910" in r.json()["detail"]
+    r = client.post(_url(fy, "/adjustments"), json={**body, "credit_account": 4910}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    stock = next(a for a in r.json()["adjustments"] if a["kind"] == "inventory")
+    assert stock["result_effect"] == 5000  # only the change
+    # the next one is for another account
+    assert next(k for k in r.json()["kinds"] if k["key"] == "inventory")["debit_account"] == 1460
+
+
+def test_stock_on_an_account_the_closing_does_not_use(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 1400, "Lager", "25000")
+    db_session.commit()
+    assert client.post(_url(fy, "/start"), headers=auth_headers).status_code == 200
+    check = _checks(client, auth_headers, fy)["stock_accounts"]
+    assert check["severity"] == "warning" and "1400 (25 000 kr)" in check["detail"]
+
+
+def test_vacation_pay_is_easy_to_forget(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 7210, "Löner till tjänstemän")
+    db_session.commit()
+    _post(
+        db_session,
+        company,
+        fy,
+        date(2025, 9, 25),
+        [PostingLine(7210, debit=D("30000")), PostingLine(1930, credit=D("30000"))],
+    )
+    db_session.commit()
+    assert client.post(_url(fy, "/start"), headers=auth_headers).status_code == 200
+    check = _checks(client, auth_headers, fy)["missing_vacation_pay"]
+    assert check["severity"] == "warning" and "löner på 30 000 kr" in check["detail"]
+
+    body = {
+        "kind": "vacation_pay",
+        "description": "Semesterlöneskuld",
+        "debit_account": 7090,
+        "credit_account": 2920,
+        "amount": "8000",
+    }
+    assert client.post(_url(fy, "/adjustments"), json=body, headers=auth_headers).status_code == 201
+    assert "missing_vacation_pay" not in _checks(client, auth_headers, fy)
+    plan = client.get(_url(fy, "/plan"), headers=auth_headers).json()
+    entry = next(e for e in plan["closing_entries"] if e["description"] == "Semesterlöneskuld")
+    assert [line["account_number"] for line in entry["lines"]] == [7090, 2920, 7519, 2940]
+
+
+def test_last_years_vacation_debt_without_wages(client, auth_headers, db_session, ef):
+    company, fy = ef
+    _account(db_session, company, fy, 2920, "Upplupna semesterlöner", "-6000")
+    db_session.commit()
+    assert "Konto 2920 har 6 000 kr" in _checks(client, auth_headers, fy)["missing_vacation_pay"]["detail"]
+
+
+def test_depreciation_the_register_cannot_calculate(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _account(db_session, company, fy, 1040, "Licenser", "50000")
+    db_session.commit()
+    assert client.post(_url(fy, "/start"), headers=auth_headers).status_code == 200
+    check = _checks(client, auth_headers, fy)["outside_register_1049"]
+    assert check["severity"] == "warning" and "debet 7810, kredit 1049" in check["detail"]
+    view = client.get(_url(fy, "/adjustments"), headers=auth_headers).json()
+    assert view["other_accounts"] == [1049, 1228, 7730, 7810]
+    assert all(str(n) in view["account_names"] for n in view["other_accounts"])
+
+    body = {
+        "kind": "other",
+        "description": "Avskrivning",
+        "debit_account": 7810,
+        "credit_account": 1049,
+        "amount": "10000",
+    }
+    assert client.post(_url(fy, "/adjustments"), json=body, headers=auth_headers).status_code == 201
+    assert "outside_register_1049" not in _checks(client, auth_headers, fy)
+
+
+def test_accrual_limit_is_for_the_whole_invoice(client, auth_headers, db_session, ab, ef):
+    for (_, fy), words, exempt in [
+        (ab, "mindre än 5 000 kr behöver du inte periodisera (K2)", None),
+        (ef, "högst 5 000 kr", 29400),
+    ]:
+        assert client.post(_url(fy, "/start"), headers=auth_headers).status_code == 200
+        view = client.get(_url(fy, "/adjustments"), headers=auth_headers).json()
+        assert view["accrual_limit"] == 5000
+        assert words in view["accrual_help"] and "hela fakturan" in view["accrual_help"]
+        # a small stock may be left out in a förenklat årsbokslut only
+        assert view["stock_exempt_up_to"] == exempt
+
+
+def test_untaxed_reserves_count_as_equity_in_the_control_balance(client, auth_headers, db_session, ab):
+    company, fy = ab
+    _prepare(client, auth_headers, fy)
+    balance = client.get(_url(fy, "/tax"), headers=auth_headers).json()["control_balance"]
+    # funds 30 000 + 45 000 + 57 849 = 132 849, of which 79.4 %
+    assert balance["from_untaxed_reserves"] == 105482
+    assert balance["equity"] == 25000 + 129300 + 133130 + 105482
+
+    # equity alone is below half the share capital, but not with the reserves
+    for number, ib in [(2081, "-600000"), (2091, "445700")]:
+        db_session.query(Account).filter_by(fiscal_year_id=fy.id, account_number=number).one().opening_balance = D(ib)
+    db_session.commit()
+    balance = client.get(_url(fy, "/tax"), headers=auth_headers).json()["control_balance"]
+    assert balance["equity"] - balance["from_untaxed_reserves"] == 287430
+    assert balance["needed"] is False

@@ -55,6 +55,7 @@ class CompanyFormProfile:
     periodiseringsfond_max_rate: Decimal
     has_profit_appropriation: bool  # vinstdisposition after the årsstämma
     requires_calendar_year: bool
+    follows_k2: bool  # K2 (BFNAR 2016:10); otherwise the sole trader's förenklat årsbokslut (BFNAR 2006:1)
 
     tax_return: str  # "INK2" | "NE"
     tax_return_label: str
@@ -98,6 +99,7 @@ LIMITED_COMPANY = CompanyFormProfile(
     periodiseringsfond_max_rate=Decimal("0.25"),
     has_profit_appropriation=True,
     requires_calendar_year=False,
+    follows_k2=True,
     tax_return="INK2",
     tax_return_label="Inkomstdeklaration 2",
     annual_report_required=True,
@@ -123,6 +125,7 @@ SOLE_TRADER = CompanyFormProfile(
     periodiseringsfond_max_rate=Decimal("0.30"),
     has_profit_appropriation=False,
     requires_calendar_year=True,
+    follows_k2=False,
     tax_return="NE",
     tax_return_label="NE-bilaga till Inkomstdeklaration 1",
     annual_report_required=False,

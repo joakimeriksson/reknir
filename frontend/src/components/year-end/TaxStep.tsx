@@ -98,6 +98,8 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
   if (!data) return <p className="text-gray-500">Räknar…</p>
   const t = data.tax
   const nextStart = longDate(nextDay(fy.end_date))
+  const reserves = data.control_balance?.from_untaxed_reserves ?? 0
+  const reservesText = reserves ? ` (varav ${formatKr(reserves)} från obeskattade reserver)` : ''
 
   if (ef && t.ne) {
     return (
@@ -401,7 +403,8 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
                 <p>
                   <strong>Eget kapital kan vara förbrukat.</strong> Eget kapital efter bokslutet är{' '}
-                  {formatKr(data.control_balance.equity)}, mindre än hälften av aktiekapitalet på{' '}
+                  {formatKr(data.control_balance.equity)}
+                  {reservesText}, mindre än hälften av aktiekapitalet på{' '}
                   {formatKr(data.control_balance.share_capital)}. Styrelsen kan behöva upprätta en
                   kontrollbalansräkning. Tala med en revisor.
                 </p>
@@ -411,7 +414,8 @@ export default function TaxStep({ overview, onBack, onNext }: Props) {
                 <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-green-600" aria-hidden="true" />
                 <p>
                   <strong>Ingen kontrollbalansräkning behövs.</strong> Eget kapital efter bokslutet är{' '}
-                  {formatKr(data.control_balance.equity)}. Det är mer än hälften av aktiekapitalet på{' '}
+                  {formatKr(data.control_balance.equity)}
+                  {reservesText}. Det är minst hälften av aktiekapitalet på{' '}
                   {formatKr(data.control_balance.share_capital)}.
                 </p>
               </div>

@@ -281,7 +281,7 @@ ADJUSTMENT_KINDS: dict[str, AdjustmentKind] = {
             "vacation_pay",
             "Semesterlöneskuld",
             "Intjänad semester som inte tagits ut. Sociala avgifter läggs till automatiskt.",
-            "D 7090 · K 2920 · + 7510/2940",
+            "D 7090 · K 2920 · + 7519/2940",
             7090,
             2920,
             False,
@@ -309,7 +309,32 @@ ADJUSTMENT_KINDS: dict[str, AdjustmentKind] = {
     ]
 }
 
-VACATION_SOCIAL_FEE_ACCOUNTS = (7510, 2940)
+VACATION_SOCIAL_FEE_ACCOUNTS = (7519, 2940)
+
+# Where a stock is kept, and the account its change is booked on (BAS 14xx/49xx)
+STOCK_ACCOUNTS = {1410: 4910, 1420: 4920, 1440: 4940, 1450: 4950, 1460: 4960}
+DEFAULT_STOCK_ACCOUNT = 1460
+
+
+def suggested_stock_account(balances: dict[int, Decimal], taken: set[int] = frozenset()) -> int:
+    """The stock account the company already uses; 1460 when there is none. ``taken`` are
+    the accounts that have an adjustment."""
+    used = [n for n in STOCK_ACCOUNTS if balances.get(n) and n not in taken]
+    return max(used, key=lambda n: abs(balances[n])) if used else DEFAULT_STOCK_ACCOUNT
+
+
+def accrual_help(profile: company_forms.CompanyFormProfile | None, limit: int) -> str:
+    """When a small amount does not have to be accrued (the same text in step 2 and the dialog)."""
+    if profile is not None and profile.follows_k2:
+        return (
+            f"Är fakturan eller avtalet på mindre än {_kr_text(limit)} behöver du inte periodisera (K2). Gränsen gäller "
+            "hela fakturan, inte den del du flyttar till nästa år. Blir skillnaden stor när du räknar ihop alla små "
+            "poster ska de periodiseras ändå."
+        )
+    return (
+        f"Är fakturan på högst {_kr_text(limit)} behöver du inte periodisera. Gränsen gäller hela fakturan, inte den del "
+        "du flyttar till nästa år. Räntor räknas ihop."
+    )
 
 
 def validate_adjustment(adj: YearEndAdjustment) -> None:
@@ -338,6 +363,9 @@ def validate_adjustment(adj: YearEndAdjustment) -> None:
         raise ClosingError("Debetkontot ska vara ett intäktskonto")
     if adj.kind == "accrued_income" and adj.credit_account < 3000:
         raise ClosingError("Kreditkontot ska vara ett intäktskonto")
+    if adj.kind == "inventory" and STOCK_ACCOUNTS.get(adj.debit_account) != adj.credit_account:
+        pairs = ", ".join(f"{stock}/{change}" for stock, change in STOCK_ACCOUNTS.items())
+        raise ClosingError(f"Lagret bokförs på något av kontoparen {pairs}")
 
 
 def adjustment_lines(
@@ -656,6 +684,48 @@ def previous_ne_deduction(db: Session, fiscal_year: FiscalYear) -> Decimal:
     return _d(closing.get_summary().get("tax", {}).get("ne", {}).get("R43"))
 
 
+def moved_in_next_year(
+    db: Session, next_year: FiscalYear | None, profile: company_forms.CompanyFormProfile
+) -> dict[int, Decimal]:
+    """What has already been moved off the carry accounts in the next year, by hand.
+
+    Only transfers within equity count (2099 against 2098, 2013 against 2010): a
+    sole trader's own withdrawals in the new year are posted against the bank.
+    A closing that has been reversed cancels itself out.
+    """
+    from app.models.verification import TransactionLine
+
+    if next_year is None:
+        return {}
+    first, last = profile.carry_accounts
+    by_verification: dict[int, list[tuple[int, Decimal]]] = defaultdict(list)
+    rows = (
+        db.query(TransactionLine.verification_id, Account.account_number, TransactionLine.debit, TransactionLine.credit)
+        .join(Account, Account.id == TransactionLine.account_id)
+        .join(Verification, Verification.id == TransactionLine.verification_id)
+        .filter(Verification.fiscal_year_id == next_year.id)
+    )
+    for verification_id, number, debit, credit in rows:
+        by_verification[verification_id].append((number, _d(debit) - _d(credit)))
+    moved: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    for lines in by_verification.values():
+        if all(2000 <= number <= 2099 for number, _ in lines):
+            for number, amount in lines:
+                if first <= number <= last:
+                    moved[number] += amount
+    return {number: amount for number, amount in moved.items() if amount}
+
+
+def left_to_carry(balance: Decimal, moved: Decimal, is_result: bool) -> Decimal:
+    """The part of a balance that the closing still has to move. The result account
+    ends at zero whatever was moved by hand. For a sole trader's private accounts a
+    larger transfer has also moved the new year's own amounts, so nothing is left."""
+    left = balance + moved
+    if is_result:
+        return left
+    return left if left * balance > 0 else ZERO
+
+
 def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: YearEndClosing) -> Plan:
     profile = company_forms.get_profile(company)
     rates = tax_rates.rates_for_fiscal_year_end(fiscal_year.end_date)
@@ -860,15 +930,29 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
     # 6. the next year's first day: move the result (and a sole trader's private accounts)
     if profile is not None:
         first, last = profile.carry_accounts
+        next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+        moved = moved_in_next_year(db, next_year, profile)
         carry_lines = []
         total = ZERO
+        already = []
         for number in range(first, last + 1):
             balance = current.get(number, ZERO)
-            if balance:
-                carry_lines.append(_signed(number, -balance))
-                total += balance
+            if not balance:
+                continue
+            left = left_to_carry(balance, moved.get(number, ZERO), number == profile.result_account)
+            if left != balance:
+                already.append(number)
+            if left:
+                carry_lines.append(_signed(number, -left))
+                total += left
+        if already:
+            notes.append(
+                f"Saldot på {', '.join(map(str, already))} är redan flyttat i {next_year.label}, helt eller delvis. "
+                + ("Bokslutet flyttar bara det som återstår." if carry_lines else "Bokslutet flyttar inget mer.")
+            )
         if carry_lines:
-            carry_lines.append(_signed(profile.carried_result_account, total))
+            if total:
+                carry_lines.append(_signed(profile.carried_result_account, total))
             if profile.carry_accounts == (profile.result_account, profile.result_account):
                 description = (
                     f"Årets resultat {fiscal_year.label} förs till {profile.carried_result_account_name.lower()}"
@@ -1151,7 +1235,8 @@ CHECKLIST = [
     (
         "impairment_reviewed",
         "Ingen tillgång har tappat så mycket i värde att den ska skrivas ned",
-        "Till exempel en maskin som är skadad eller inte används längre. Har du inga tillgångar markerar du Ej tillämpligt.",
+        "Till exempel en maskin som är skadad eller inte används längre. Är värdefallet bestående bokför du det i steg 2 "
+        "med Annan justering: debet 7730, kredit 1228. Har du inga tillgångar markerar du Ej tillämpligt.",
         "/fixed-assets",
     ),
     (
@@ -1768,6 +1853,22 @@ def run_checks(
                 "verifikationen först.",
             )
         )
+    # last year's result still on 2099; a result booked by hand this year is on 8999 too
+    if profile is not None and profile.has_profit_appropriation:
+        left_over = balances.get(profile.result_account, ZERO) + balances.get(8999, ZERO)
+        if left_over:
+            result_account, target = profile.result_account, profile.carried_result_account
+            debit, credit = (result_account, target) if left_over < 0 else (target, result_account)
+            add(
+                Check(
+                    "previous_result_on_2099",
+                    "blocking",
+                    "Förra årets resultat ligger kvar på 2099",
+                    f"Det blandas annars ihop med resultatet för {fiscal_year.label}. Bokför en verifikation i "
+                    f"{fiscal_year.label}: debet {debit}, kredit {credit}, {_kr_text(abs(left_over))}.",
+                    {"type": "link", "label": "Öppna verifikationer", "to": "/verifications"},
+                )
+            )
     booked_tax = _sum_range(balances, 8900, 8989)
     if booked_tax and profile is not None:
         if profile.books_income_tax:
@@ -1941,6 +2042,62 @@ def run_checks(
                 "Föregående års resultat är inte disponerat",
                 f"Konto 2098 har {_kr_text(-balances[2098])} kvar. Bokför årsstämmans beslut om förra årets resultat "
                 "(vinstdispositionen) i förra årets bokslut.",
+            )
+        )
+
+    # a stock on an account the stock adjustment does not book on
+    other_stock = {n: v for n, v in balances.items() if 1400 <= n <= 1469 and n not in STOCK_ACCOUNTS and v}
+    if other_stock:
+        listed = ", ".join(f"{n} ({_kr_text(v)})" for n, v in sorted(other_stock.items()))
+        add(
+            Check(
+                "stock_accounts",
+                "warning",
+                "Varulager på ett konto som bokslutet inte räknar med",
+                f"Det finns saldo på {listed}. Justeringen Varulager i steg 2 bokförs på "
+                f"{', '.join(map(str, STOCK_ACCOUNTS))}, så lagret kan räknas två gånger. Flytta saldot till det konto "
+                "som passar, oftast 1460, innan du anger lagrets värde.",
+                {"type": "link", "label": "Öppna verifikationer", "to": "/verifications"},
+            )
+        )
+
+    # employees, but no semesterlöneskuld in the closing or booked by hand
+    wages = _sum_range(balances, 7000, 7089) + _sum_range(balances, 7100, 7289)
+    vacation_debt = -balances.get(2920, ZERO)
+    has_adjustment = closing is not None and any(a.kind == "vacation_pay" for a in closing.adjustments)
+    change_booked = any(v for n, v in balances.items() if 7090 <= n <= 7099 or 7290 <= n <= 7299)
+    if (wages > 0 or vacation_debt) and not has_adjustment and not change_booked:
+        found = (
+            f"Det finns löner på {_kr_text(wages)} i {fiscal_year.label}."
+            if wages > 0
+            else f"Konto 2920 har {_kr_text(vacation_debt)} från tidigare år."
+        )
+        add(
+            Check(
+                "missing_vacation_pay",
+                "warning",
+                "Semesterlöneskulden är inte uppdaterad",
+                f"{found} Semester som är intjänad men inte uttagen vid årets slut är en skuld. Lägg till den i steg 2 "
+                "under Semesterlöneskuld, så försvinner varningen. Finns ingen sparad semester kvitterar du den i stället.",
+            )
+        )
+
+    # assets that are depreciated but that the register cannot hold
+    with_adjustments = _apply(
+        balances,
+        [PostingLine(a.debit_account, debit=_d(a.amount)) for a in (closing.adjustments if closing else [])],
+    )
+    for item in fixed_asset_service.outside_register(with_adjustments):
+        listed = ", ".join(map(str, item["accounts"]))
+        add(
+            Check(
+                f"outside_register_{item['accumulated_account']}",
+                "warning",
+                f"Ingen avskrivning på {item['what']}",
+                f"Konto {listed} har {_kr_text(item['book_value'])} kvar, och ingen avskrivning är bokförd i "
+                f"{fiscal_year.label}. Anläggningsregistret räknar inte på {item['what']}. Bokför årets avskrivning i "
+                f"steg 2 med Annan justering: debet {item['expense_account']}, kredit {item['accumulated_account']}. Då "
+                "försvinner varningen.",
             )
         )
 
@@ -2487,8 +2644,18 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
         }
         for asset, amount in plan.pending_depreciation
     ]
-    threshold = tax_rates.k2_accrual_threshold(fiscal_year.start_date)
+    limit = tax_rates.accrual_limit(
+        plan.profile is not None and plan.profile.follows_k2,
+        fiscal_year.start_date,
+        fiscal_year.end_date,
+        first_year=fiscal_year_service.previous_fiscal_year(db, fiscal_year) is None,
+    )
     ledger_balances = fiscal_year_service.closing_balances(db, fiscal_year)
+    stock_account = suggested_stock_account(
+        ledger_balances, {a.debit_account for a in closing.adjustments if a.kind == "inventory"}
+    )
+    # a firm with a förenklat årsbokslut does not have to take up a small stock (SKV 282, BFNAR 2006:1 6.47)
+    simplified = plan.tax.get("simplified_accounts", {}).get("value", False)
     adjustments = []
     for adj in closing.adjustments:
         kind = ADJUSTMENT_KINDS.get(adj.kind)
@@ -2509,9 +2676,6 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
                 "amount": _d(adj.amount),
                 "reverse_next_year": adj.reverse_next_year,
                 "result_effect": plan.adjustment_effects.get(adj.id, ZERO),
-                "below_k2_threshold": adj.kind
-                in ("prepaid_expense", "accrued_expense", "prepaid_income", "accrued_income")
-                and _d(adj.amount) < threshold,
             }
         )
     return {
@@ -2520,9 +2684,11 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
                 "key": k.key,
                 "label": k.label,
                 "description": k.description,
-                "posting": k.posting,
-                "debit_account": k.debit_account,
-                "credit_account": k.credit_account,
+                "posting": f"{stock_account} Lager · {STOCK_ACCOUNTS[stock_account]} Förändring"
+                if k.key == "inventory"
+                else k.posting,
+                "debit_account": stock_account if k.key == "inventory" else k.debit_account,
+                "credit_account": STOCK_ACCOUNTS[stock_account] if k.key == "inventory" else k.credit_account,
                 "reverse_next_year": k.reverse_next_year,
                 "amount_is_balance": k.amount_is_balance,
             }
@@ -2536,7 +2702,19 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
             "adjustments": plan.adjustments_effect,
             "after_adjustments": plan.result_before_closing - plan.depreciation + plan.adjustments_effect,
         },
-        "k2_threshold": threshold,
+        "accrual_limit": limit,
+        "accrual_help": accrual_help(plan.profile, limit),
+        "stock_accounts": [{"account": n, "change_account": change} for n, change in STOCK_ACCOUNTS.items()],
+        # what the checks ask the user to book with Annan justering
+        "other_accounts": sorted(
+            {1228, 7730}
+            | {
+                item[key]
+                for item in fixed_asset_service.outside_register(ledger_balances)
+                for key in ("expense_account", "accumulated_account")
+            }
+        ),
+        "stock_exempt_up_to": plan.rates.half_price_base_amount if simplified else None,
         "vacation_social_fee_rate": plan.rates.employer_contribution_rate,
         # names of the accounts the adjustment dialog suggests or books, also those not yet in the chart
         "account_names": {
@@ -2545,7 +2723,7 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
         },
         "balances": {
             "2920": -_d(ledger_balances.get(2920)),
-            "1460": _d(ledger_balances.get(1460)),
+            **{str(n): _d(ledger_balances.get(n)) for n in STOCK_ACCOUNTS},
         },
     }
 
@@ -2579,10 +2757,13 @@ def tax_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: Ye
         "voluntary_reversals": closing.get_list("voluntary_reversals"),
     }
     if plan.profile is not None and plan.profile.has_profit_appropriation:
-        equity = -_sum_range(after, 2000, 2099)
+        # untaxed reserves are part equity, part deferred tax (25 kap. 14 § aktiebolagslagen)
+        reserves = _kr(-_sum_range(after, 2100, 2199) * (1 - plan.rates.corporate_tax_rate))
+        equity = -_sum_range(after, 2000, 2099) + reserves
         share_capital = _share_capital(after, accounts)
         out["control_balance"] = {
             "equity": equity,
+            "from_untaxed_reserves": reserves,
             "share_capital": share_capital,
             "needed": share_capital > 0 and equity < share_capital / 2,
         }

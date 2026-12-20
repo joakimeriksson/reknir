@@ -63,9 +63,26 @@ def test_schablon_rate_has_a_floor_of_half_a_percent():
     assert tax_rates.rates_for_year(2025).schablon_rate == Decimal("0.0196")
 
 
-def test_k2_accrual_threshold():
-    assert tax_rates.k2_accrual_threshold(date(2025, 1, 1)) == 5_000
-    assert tax_rates.k2_accrual_threshold(date(2026, 1, 1)) == 7_000
+def test_accrual_limit_per_company_form_and_year():
+    """The K2 limit is 7 000 kr from 2026 and for a new company's extended first year."""
+    d = date
+    for follows_k2, start, end, first_year, expected in [
+        (True, d(2025, 1, 1), d(2025, 12, 31), False, 5_000),
+        (True, d(2025, 7, 1), d(2026, 6, 30), False, 5_000),
+        (True, d(2026, 1, 1), d(2026, 12, 31), False, 7_000),
+        # started after 30 June 2025 with an extended year that ends 2026-12-31 or later
+        (True, d(2025, 9, 1), d(2026, 12, 31), True, 7_000),
+        (True, d(2025, 6, 30), d(2026, 12, 31), True, 5_000),
+        (True, d(2025, 7, 15), d(2026, 11, 30), True, 5_000),
+        # an extended year in a company that already existed
+        (True, d(2025, 9, 1), d(2026, 12, 31), False, 5_000),
+        # enskild firma: 5 000 kr whatever the year
+        (False, d(2025, 1, 1), d(2025, 12, 31), False, 5_000),
+        (False, d(2026, 1, 1), d(2026, 12, 31), False, 5_000),
+    ]:
+        assert tax_rates.accrual_limit(follows_k2, start, end, first_year) == expected, (follows_k2, start, end)
+    assert company_forms.LIMITED_COMPANY.follows_k2 is True
+    assert company_forms.SOLE_TRADER.follows_k2 is False
 
 
 def test_owner_birth_year_from_the_organisation_number():

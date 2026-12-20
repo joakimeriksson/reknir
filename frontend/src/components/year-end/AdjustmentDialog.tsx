@@ -3,7 +3,7 @@ import { AlertCircle, Info } from 'lucide-react'
 import DraggableModal from '@/components/DraggableModal'
 import TransactionLinesTable, { type EditableLine } from '@/components/forms/TransactionLinesTable'
 import { ModalType } from '@/contexts/LayoutSettingsContext'
-import type { Account, AdjustmentInput, AdjustmentKind, ClosingAdjustment } from '@/types'
+import type { Account, AdjustmentInput, AdjustmentKind, ClosingAdjustment, StockAccount } from '@/types'
 import { formatKr, parseAmount } from '@/utils/format'
 
 interface Props {
@@ -15,7 +15,10 @@ interface Props {
   fiscalYearEndDate: string // ISO, the date the closing books on
   fiscalYearEnd: string // the same date written out
   nextYearStart: string
-  k2Threshold: number
+  accrualHelp: string
+  stockAccounts: StockAccount[]
+  stockExemptUpTo: number | null
+  otherAccounts: number[]
   socialFeeRate: number
   currentBalances: Record<string, number>
   saving: boolean
@@ -94,7 +97,10 @@ const LAYOUT: Record<string, Layout> = {
       'på 2920 och lägger till sociala avgifter.',
   },
   inventory: {
-    help: 'Ange lagrets värde enligt inventeringen. Reknir bokför skillnaden mot det som står på 1460.',
+    help:
+      'Du får dra av 3 % för varor som har tappat i värde (inkurans). Ange då 97 % av vad lagret kostade. Har du ' +
+      'lagret på ett annat konto väljer du det på debetraden.',
+    debitHint: 'Kontot där lagret är bokfört',
   },
   other: {
     debitRange: [[1000, 8989]],
@@ -106,7 +112,7 @@ const LAYOUT: Record<string, Layout> = {
 const PERIODISATIONS = ['prepaid_expense', 'accrued_expense', 'prepaid_income', 'accrued_income']
 
 // Sociala avgifter on the vacation pay liability (VACATION_SOCIAL_FEE_ACCOUNTS in the backend)
-const SOCIAL_FEE_ACCOUNTS = [7510, 2940] as const
+const SOCIAL_FEE_ACCOUNTS = [7519, 2940] as const
 
 const inRange = (n: number, range: Range | undefined) => !range || range.some(([lo, hi]) => n >= lo && n <= hi)
 
@@ -125,7 +131,10 @@ export default function AdjustmentDialog({
   fiscalYearEndDate,
   fiscalYearEnd,
   nextYearStart,
-  k2Threshold,
+  accrualHelp,
+  stockAccounts,
+  stockExemptUpTo,
+  otherAccounts,
   socialFeeRate,
   currentBalances,
   saving,
@@ -142,7 +151,8 @@ export default function AdjustmentDialog({
 
   const amount = parseAmount(amountText)
   const isBalanceKind = kind.amount_is_balance
-  const balanceKey = kind.key === 'vacation_pay' ? '2920' : kind.key === 'inventory' ? '1460' : null
+  const isStock = kind.key === 'inventory'
+  const balanceKey = kind.key === 'vacation_pay' ? '2920' : isStock ? String(debit) : null
   const current = balanceKey ? (currentBalances[balanceKey] ?? 0) : 0
 
   const nameOf = (n: number): string =>
@@ -163,7 +173,8 @@ export default function AdjustmentDialog({
   }
   const idOf = (list: Account[], n: number | null) => list.find((a) => a.account_number === n)?.id ?? 0
 
-  const suggested = (range: Range | undefined) => (layout.suggestions ?? []).filter((n) => inRange(n, range))
+  const suggestions = kind.key === 'other' ? otherAccounts : (layout.suggestions ?? [])
+  const suggested = (range: Range | undefined) => suggestions.filter((n) => inRange(n, range))
   const debitOptions = options(layout.debitRange, [...suggested(layout.debitRange), debit])
   const creditOptions = options(layout.creditRange, [...suggested(layout.creditRange), credit])
 
@@ -182,6 +193,8 @@ export default function AdjustmentDialog({
     return rows
   }
   const fixedOptions = isBalanceKind ? options(undefined, balanceRows().map((r) => r.account)) : []
+  const stockNumbers = stockAccounts.map((s) => s.account)
+  const stockOptions = isStock ? options(stockNumbers.map((n) => [n, n]), stockNumbers) : []
 
   const lines: EditableLine[] = isBalanceKind
     ? balanceRows().map((r) => ({
@@ -196,7 +209,14 @@ export default function AdjustmentDialog({
       ]
 
   const updateLine = (index: number, field: string, value: string | number) => {
-    if (field === 'account_id') {
+    if (field === 'account_id' && isStock) {
+      const account = stockOptions.find((a) => a.id === Number(value))
+      const pair = stockAccounts.find((s) => s.account === account?.account_number)
+      if (pair) {
+        setDebit(pair.account)
+        setCredit(pair.change_account)
+      }
+    } else if (field === 'account_id') {
       const list = index === 0 ? debitOptions : creditOptions
       const account = list.find((a) => a.id === Number(value))
       if (account) (index === 0 ? setDebit : setCredit)(account.account_number)
@@ -268,8 +288,12 @@ export default function AdjustmentDialog({
             <p>{kind.description}</p>
             <p>{layout.help}</p>
             {PERIODISATIONS.includes(kind.key) && (
+              <p className="text-blue-800">{accrualHelp}</p>
+            )}
+            {isStock && stockExemptUpTo !== null && (
               <p className="text-blue-800">
-                Belopp under {formatKr(k2Threshold)} behöver du inte periodisera (K2).
+                Är lagret värt högst {formatKr(stockExemptUpTo)} behöver du inte ta upp det i ett förenklat årsbokslut.
+                Ange då 0.
               </p>
             )}
             {isBalanceKind && (
@@ -333,10 +357,12 @@ export default function AdjustmentDialog({
           accounts={accounts}
           onUpdate={updateLine}
           showDescription={false}
-          accountsFor={(i) => (isBalanceKind ? fixedOptions : i === 0 ? debitOptions : creditOptions)}
-          isAccountEditable={() => !isBalanceKind}
+          accountsFor={(i) =>
+            isStock && i === 0 ? stockOptions : isBalanceKind ? fixedOptions : i === 0 ? debitOptions : creditOptions
+          }
+          isAccountEditable={(i) => !isBalanceKind || (isStock && i === 0)}
           isCellEditable={(i, side) => !isBalanceKind && i === 0 && side === 'debit'}
-          rowHint={(i) => (isBalanceKind ? undefined : i === 0 ? layout.debitHint : layout.creditHint)}
+          rowHint={(i) => (i === 0 ? layout.debitHint : i === 1 ? layout.creditHint : undefined)}
         />
 
         <label className="flex items-center gap-2 text-sm text-gray-700">

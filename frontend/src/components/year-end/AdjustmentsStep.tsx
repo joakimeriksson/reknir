@@ -156,11 +156,6 @@ export default function AdjustmentsStep({ overview, nextLabel, onBack, onNext }:
                     <td className="px-3 py-2">{adj.kind_label}</td>
                     <th scope="row" className="px-3 py-2 text-left font-normal">
                       {adj.description}
-                      {adj.below_k2_threshold && (
-                        <span className="block text-xs text-gray-500">
-                          Under K2-gränsen på {formatKr(data.k2_threshold)}: behöver inte periodiseras.
-                        </span>
-                      )}
                     </th>
                     <td className="px-3 py-2 font-mono text-gray-700">
                       D {adj.debit_account} / K {adj.credit_account}
@@ -197,7 +192,7 @@ export default function AdjustmentsStep({ overview, nextLabel, onBack, onNext }:
         <p className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
           <span>
-            <strong>K2-regeln:</strong> Belopp under {formatKr(data.k2_threshold)} per post behöver du inte periodisera.
+            <strong>Små belopp:</strong> {data.accrual_help}
           </span>
         </p>
 
@@ -259,7 +254,10 @@ export default function AdjustmentsStep({ overview, nextLabel, onBack, onNext }:
           series={overview.series ?? 'B'}
           fiscalYearEndDate={fy.end_date}
           fiscalYearEnd={longDate(fy.end_date)}
-          k2Threshold={Number(data.k2_threshold)}
+          accrualHelp={data.accrual_help}
+          stockAccounts={data.stock_accounts}
+          stockExemptUpTo={data.stock_exempt_up_to}
+          otherAccounts={data.other_accounts}
           nextYearStart={nextYearStart}
           socialFeeRate={Number(data.vacation_social_fee_rate)}
           currentBalances={data.balances}

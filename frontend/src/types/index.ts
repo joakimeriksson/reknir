@@ -992,6 +992,9 @@ export interface PurchaseCandidate {
   description: string
   account_number: number
   amount: number
+  // what the asset gets when it stays on the account it was bought on
+  category: string
+  accumulated_account: number
 }
 
 export interface FixedAssetInput {
@@ -999,6 +1002,9 @@ export interface FixedAssetInput {
   name: string
   description?: string | null
   category: string
+  // only when they differ from the category's accounts
+  asset_account?: number
+  accumulated_account?: number
   acquisition_date: string
   acquisition_cost: number
   residual_value: number
@@ -1167,7 +1173,12 @@ export interface ClosingAdjustment {
   amount: number
   reverse_next_year: boolean
   result_effect: number
-  below_k2_threshold: boolean
+}
+
+// An account a stock is kept on, and the account its change is booked on
+export interface StockAccount {
+  account: number
+  change_account: number
 }
 
 export interface ClosingAdjustments {
@@ -1186,7 +1197,11 @@ export interface ClosingAdjustments {
     total: number
   }
   result: { before_closing: number; depreciation: number; adjustments: number; after_adjustments: number }
-  k2_threshold: number
+  accrual_limit: number
+  accrual_help: string
+  stock_accounts: StockAccount[]
+  stock_exempt_up_to: number | null
+  other_accounts: number[]
   vacation_social_fee_rate: number
   account_names: Record<string, string>
   balances: Record<string, number>
@@ -1293,7 +1308,7 @@ export interface ClosingTax {
   rates: { year: number; schablon_rate: number; corporate_tax_rate: number; estimated: boolean }
   notes?: string[]
   voluntary_reversals?: number[]
-  control_balance?: { equity: number; share_capital: number; needed: boolean }
+  control_balance?: { equity: number; from_untaxed_reserves: number; share_capital: number; needed: boolean }
   equity?: { rows: TaxAccountRow[]; total: number }
 }
 

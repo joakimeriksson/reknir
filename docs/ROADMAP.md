@@ -238,6 +238,16 @@
   - [ ] Enskild firma: lista över periodiseringsfonder per år, med påminnelse om återföring
   - [ ] Aktiebolag: aktieförsäljning och utdelning (INK2S 4.5b, 4.7, 4.8), skattemässig avskrivning på byggnader (4.9),
         överavskrivningar och bilagorna N3B och N12 (bokslutet varnar för det mesta av det här men räknar inte på det)
+  - [ ] Skattereglernas gräns för avskrivning på inventarier (30- och 20-procentsregeln), med varning när bokföringen
+        drar av mer. En försäljning med stor förlust kan i dag hamna över gränsen utan varning
+  - [ ] Avskrivning med så mycket som skattereglerna tillåter: överavskrivningar 2153/8853 (aktiebolag) och gemensam
+        avskrivning för alla inventarier (enskild firma)
+  - [ ] Anläggningsregister: immateriella tillgångar (1090/1099/7810) och ombyggnad av hyrd lokal (1120/1129/7840)
+        med egna konton för vinst och förlust, nedskrivningar, och ändrad livslängd efter bokförd avskrivning
+  - [ ] Periodiseringar: balanskonto efter typ av kostnad (1710, 1720, 1730, 1740, 2960), 7290 för tjänstemäns
+        semesterlöneskuld och förslag från datum i fakturor
+  - [ ] Omräkning av valutakonton, kundfordringar och leverantörsskulder till balansdagens kurs
+  - [ ] Regler enligt K3, och kontoplanen i BAS 2026 (datorer på 1224 och bilar på 1226)
 
 - [ ] **Skattedeklarationer**
   - [x] Underlag till INK2, INK2R och INK2S (aktiebolag) och NE (enskild firma)

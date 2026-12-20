@@ -144,3 +144,5 @@ class PurchaseCandidate(BaseModel):
     description: str
     account_number: int
     amount: Amount
+    category: str
+    accumulated_account: int

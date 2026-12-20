@@ -172,12 +172,27 @@ def rates_for_fiscal_year_end(end_date: date) -> TaxRates:
     return rates_for_year(end_date.year)
 
 
-def k2_accrual_threshold(fiscal_year_start: date) -> int:
-    """Below this amount per item a K2 company does not have to accrue (förenklingsregel).
+def accrual_limit(follows_k2: bool, start: date, end: date, first_year: bool = False) -> int:
+    """An invoice or contract below this amount does not have to be accrued (förenklingsregel).
 
-    5 000 kr; 7 000 kr for fiscal years starting 2026 or later.
+    The test is the whole invoice, not the part that is moved to the other year.
+
+    K2: 5 000 kr; 7 000 kr for fiscal years starting after 2025, and for a new
+    company's extended first year that starts after 30 June 2025 and ends on
+    31 December 2026 or later (BFNAR 2025:2, transitional rule 1).
+
+    Sole trader: 5 000 kr (BFNAR 2006:1). An ordinary årsbokslut gets 7 000 kr
+    for years starting after 2026 (BFNAR 2026:1), but a firm that keeps to the
+    lower limit is right under both rules.
     """
-    return 7_000 if fiscal_year_start >= date(2026, 1, 1) else 5_000
+    if not follows_k2:
+        return 5_000
+    extended = months_in_year(start, end) > 12
+    if start > date(2025, 12, 31) or (
+        first_year and extended and start > date(2025, 6, 30) and end >= date(2026, 12, 31)
+    ):
+        return 7_000
+    return 5_000
 
 
 def round_down_to_ten(amount: Decimal) -> Decimal:

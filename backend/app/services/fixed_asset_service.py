@@ -18,7 +18,7 @@ disposal and removes the asset from the accounts.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
@@ -68,6 +68,42 @@ CATEGORIES: dict[str, AssetCategory] = {
 }
 DEFAULT_LIFE_MONTHS = 60
 DEFAULT_CATEGORY = "inventarier"
+
+# Never depreciated: art and animals (djur som klassificeras som anläggningstillgång)
+NOT_DEPRECIATED = (1291, 1292)
+
+# Assets that are depreciated but have no category here: accounts, the cost
+# accounts their depreciation is booked on, and what they are called
+OUTSIDE_REGISTER = [
+    ((1010, 1079), (7810, 7819), "immateriella tillgångar"),
+    ((1090, 1099), (7810, 7819), "immateriella tillgångar"),
+    ((1120, 1129), (7840, 7849), "ombyggnad av hyrd lokal"),
+]
+
+
+def _is_machinery(account_number: int) -> bool:
+    """12xx but for 128x, pågående nyanläggningar and förskott, which are not in use yet."""
+    return 1200 <= account_number <= 1279 or 1290 <= account_number <= 1299
+
+
+def is_asset_account(account_number: int) -> bool:
+    """An account with the cost of machinery or inventarier, which belong in the register."""
+    return _is_machinery(account_number) and account_number % 10 not in (8, 9) and account_number not in NOT_DEPRECIATED
+
+
+def is_accumulated_account(account_number: int) -> bool:
+    return _is_machinery(account_number) and account_number % 10 == 9
+
+
+def accounts_for_purchase(asset_account: int) -> AssetCategory:
+    """The category a purchase on this account most likely belongs to, with the asset
+    kept on the account it was bought on (1221 -> 1221/1229/7832)."""
+    category = next((c for c in CATEGORIES.values() if c.asset_account == asset_account), None)
+    if category is None:
+        decade = asset_account // 10 * 10
+        category = next((c for c in CATEGORIES.values() if c.asset_account == decade), CATEGORIES[DEFAULT_CATEGORY])
+        return replace(category, asset_account=asset_account, accumulated_account=decade + 9)
+    return category
 
 
 # ---------------------------------------------------------------------------
@@ -336,11 +372,13 @@ def reconcile(db: Session, company_id: int, fiscal_year: FiscalYear) -> list[dic
     balances = fiscal_year_service.closing_balances(db, fiscal_year)
     for account in db.query(Account).filter(Account.fiscal_year_id == fiscal_year.id):
         names[account.account_number] = account.name
-    for category in CATEGORIES.values():
-        if balances.get(category.asset_account):
-            register_cost.setdefault(category.asset_account, ZERO)
-        if balances.get(category.accumulated_account):
-            register_accumulated.setdefault(category.accumulated_account, ZERO)
+    # also accounts with a balance but no asset in the register, e.g. 1221: without
+    # an asset no depreciation would be booked
+    for number, balance in balances.items():
+        if balance and is_asset_account(number):
+            register_cost.setdefault(number, ZERO)
+        elif balance and is_accumulated_account(number):
+            register_accumulated.setdefault(number, ZERO)
 
     rows = []
     for number, register in sorted(register_cost.items()):
@@ -350,6 +388,30 @@ def reconcile(db: Session, company_id: int, fiscal_year: FiscalYear) -> list[dic
         ledger = -balances.get(number, ZERO)
         rows.append(_reconciliation_row(number, names, "accumulated", register, ledger))
     return [r for r in rows if r["register"] or r["ledger"]]
+
+
+def outside_register(balances: dict[int, Decimal]) -> list[dict]:
+    """Assets the register has no category for, with a value left and no depreciation
+    booked this year: the user has to book it."""
+    found = []
+    for (first, last), (cost_first, cost_last), what in OUTSIDE_REGISTER:
+        if any(v for n, v in balances.items() if cost_first <= n <= cost_last):
+            continue
+        for decade in range(first, last + 1, 10):
+            accounts = {n: v for n, v in balances.items() if decade <= n <= decade + 9 and v}
+            book_value = sum(accounts.values(), ZERO)
+            if book_value > 0:
+                cost = sorted(n for n in accounts if n % 10 not in (8, 9))
+                found.append(
+                    {
+                        "accounts": cost,
+                        "what": what,
+                        "book_value": book_value,
+                        "expense_account": cost_first,
+                        "accumulated_account": decade + 9,
+                    }
+                )
+    return found
 
 
 def _reconciliation_row(number: int, names: dict[int, str], kind: str, register: Decimal, ledger: Decimal) -> dict:
@@ -366,7 +428,8 @@ def _reconciliation_row(number: int, names: dict[int, str], kind: str, register:
 
 
 def purchase_candidates(db: Session, company_id: int, fiscal_year: FiscalYear) -> list[dict]:
-    """Verifications in the year that debit an asset account (12xx) and are not linked to an asset."""
+    """Verifications in the year that debit an asset account (12xx) and are not linked to an
+    asset, with the category and accounts the asset would get."""
     linked = {
         vid
         for (vid,) in db.query(FixedAsset.purchase_verification_id).filter(
@@ -389,8 +452,9 @@ def purchase_candidates(db: Session, company_id: int, fiscal_year: FiscalYear) -
     )
     out = []
     for verification, line, account in rows:
-        if verification.id in linked or account.account_number % 10 == 9:
+        if verification.id in linked or not is_asset_account(account.account_number):
             continue
+        suggested = accounts_for_purchase(account.account_number)
         out.append(
             {
                 "verification_id": verification.id,
@@ -399,6 +463,8 @@ def purchase_candidates(db: Session, company_id: int, fiscal_year: FiscalYear) -
                 "description": verification.description,
                 "account_number": account.account_number,
                 "amount": Decimal(line.debit),
+                "category": suggested.key,
+                "accumulated_account": suggested.accumulated_account,
             }
         )
     return out
