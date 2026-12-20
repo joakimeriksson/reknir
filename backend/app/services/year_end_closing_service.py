@@ -2368,6 +2368,11 @@ def adjustments_view(db: Session, company: Company, fiscal_year: FiscalYear, clo
         },
         "k2_threshold": threshold,
         "vacation_social_fee_rate": plan.rates.employer_contribution_rate,
+        # names of the accounts the adjustment dialog suggests or books, also those not yet in the chart
+        "account_names": {
+            str(number): accounts[number].name if number in accounts else name
+            for number, name in account_service.BAS_ACCOUNT_NAMES.items()
+        },
         "balances": {
             "2920": -_d(ledger_balances.get(2920)),
             "1460": _d(ledger_balances.get(1460)),

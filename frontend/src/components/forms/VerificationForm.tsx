@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
-import { AlertCircle, CheckCircle, FileText, Trash2 } from 'lucide-react'
+import { AlertCircle, FileText } from 'lucide-react'
 import type { Account, Verification, PostingTemplate, TransactionLine, EntityAttachment } from '@/types'
 import { verificationApi, postingTemplateApi, attachmentApi } from '@/services/api'
 import { getErrorMessage } from '@/utils/errors'
 import AttachmentManager from '@/components/AttachmentManager'
-import AccountCombobox from '@/components/forms/AccountCombobox'
+import TransactionLinesTable from '@/components/forms/TransactionLinesTable'
 
 // Stable empty array to avoid creating new references on each render
 const EMPTY_ATTACHMENTS: EntityAttachment[] = []
@@ -337,144 +337,14 @@ export default function VerificationForm({
       </div>
 
       {/* Transaction lines */}
-      <div>
-        <div className="flex justify-between items-center mb-2">
-          <h3 className="text-lg font-medium">Transaktionsrader</h3>
-          <button
-            type="button"
-            onClick={addLine}
-            className="text-sm text-primary-600 hover:text-primary-800"
-            disabled={isEditing}
-          >
-            + Lägg till rad
-          </button>
-        </div>
-
-        {accounts.length === 0 && (
-          <div className="mb-4 p-4 bg-yellow-50 border border-yellow-200 rounded">
-            <p className="text-yellow-800 text-sm">
-              ⚠️ Inga konton hittades. Kontrollera att BAS-kontoplanen är importerad.
-            </p>
-          </div>
-        )}
-
-        <div className="overflow-x-auto">
-          <table className="min-w-full border border-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 w-2/5">Konto *</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 w-1/5">Beskrivning</th>
-                <th className="px-4 py-2 text-right text-xs font-medium text-gray-500">Debet</th>
-                <th className="px-4 py-2 text-right text-xs font-medium text-gray-500">Kredit</th>
-                {!isEditing && (
-                  <th className="px-4 py-2 text-center text-xs font-medium text-gray-500">Åtgärd</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
-              {lines.map((line, index) => {
-                const accountExists = accounts.find(a => a.id === line.account_id)
-                const lineHasAccount = line.account_number && line.account_name
-
-                return (
-                  <tr key={index}>
-                    <td className="px-4 py-2">
-                      {isEditing ? (
-                        <select
-                          value={line.account_id}
-                          className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
-                          disabled
-                        >
-                          {!accountExists && lineHasAccount ? (
-                            <option value={line.account_id}>⚠ {line.account_number} - {line.account_name}</option>
-                          ) : (
-                            <option value={line.account_id}>
-                              {accountExists ? `${accountExists.account_number} - ${accountExists.name}` : 'Okänt konto'}
-                            </option>
-                          )}
-                        </select>
-                      ) : (
-                        <AccountCombobox
-                          accounts={accounts}
-                          value={line.account_id}
-                          onChange={(id) => updateLine(index, 'account_id', id)}
-                        />
-                      )}
-                    </td>
-                    <td className="px-4 py-2">
-                      <input
-                        type="text"
-                        value={line.description}
-                        onChange={(e) => updateLine(index, 'description', e.target.value)}
-                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
-                        placeholder="Radtext (valfritt)"
-                        disabled={isEditing}
-                      />
-                    </td>
-                    <td className="px-4 py-2">
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        value={line.debit || ''}
-                        onChange={(e) => updateLine(index, 'debit', e.target.value)}
-                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right"
-                        disabled={isEditing}
-                      />
-                    </td>
-                    <td className="px-4 py-2">
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        value={line.credit || ''}
-                        onChange={(e) => updateLine(index, 'credit', e.target.value)}
-                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right"
-                        disabled={isEditing}
-                      />
-                    </td>
-                    {!isEditing && (
-                      <td className="px-4 py-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeLine(index)}
-                          className="text-red-600 hover:text-red-800 disabled:opacity-50"
-                          disabled={lines.length <= 2}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                )
-              })}
-            </tbody>
-            <tfoot className="bg-gray-50">
-              <tr>
-                <td colSpan={2} className="px-4 py-2 text-right font-medium">Totalt:</td>
-                <td className="px-4 py-2 text-right font-mono font-bold">{totalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                <td className="px-4 py-2 text-right font-mono font-bold">{totalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                {!isEditing && <td></td>}
-              </tr>
-              <tr>
-                <td colSpan={!isEditing ? 5 : 4} className="px-4 py-2 text-center">
-                  {isBalanced ? (
-                    <span className="inline-flex items-center text-green-600 font-medium">
-                      <CheckCircle className="w-4 h-4 mr-2" />
-                      I balans
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center text-red-600 font-medium">
-                      <AlertCircle className="w-4 h-4 mr-2" />
-                      Ej i balans (skillnad: {Math.abs(totalDebit - totalCredit).toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })})
-                    </span>
-                  )}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
+      <TransactionLinesTable
+        lines={lines}
+        accounts={accounts}
+        onUpdate={updateLine}
+        onAdd={addLine}
+        onRemove={removeLine}
+        disabled={isEditing}
+      />
 
       {/* Attachments section - only show when creating new verification */}
       {!isEditing && (

@@ -1188,6 +1188,7 @@ export interface ClosingAdjustments {
   result: { before_closing: number; depreciation: number; adjustments: number; after_adjustments: number }
   k2_threshold: number
   vacation_social_fee_rate: number
+  account_names: Record<string, string>
   balances: Record<string, number>
 }
 

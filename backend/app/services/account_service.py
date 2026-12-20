@@ -45,6 +45,7 @@ BAS_ACCOUNT_NAMES: dict[int, str] = {
     2898: "Outtagen vinstutdelning",
     2920: "Upplupna semesterlöner",
     2940: "Upplupna lagstadgade sociala och andra avgifter",
+    2960: "Upplupna räntekostnader",
     2970: "Förutbetalda intäkter",
     2990: "Övriga upplupna kostnader och förutbetalda intäkter",
     3973: "Vinst vid avyttring av maskiner och inventarier",

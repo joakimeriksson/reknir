@@ -255,7 +255,11 @@ export default function AdjustmentsStep({ overview, nextLabel, onBack, onNext }:
           kind={editing.kind}
           initial={editing.adjustment}
           accounts={accounts}
+          accountNames={data.account_names}
+          series={overview.series ?? 'B'}
+          fiscalYearEndDate={fy.end_date}
           fiscalYearEnd={longDate(fy.end_date)}
+          k2Threshold={Number(data.k2_threshold)}
           nextYearStart={nextYearStart}
           socialFeeRate={Number(data.vacation_social_fee_rate)}
           currentBalances={data.balances}

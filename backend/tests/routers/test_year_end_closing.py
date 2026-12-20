@@ -180,6 +180,9 @@ def test_ab_closing_from_checks_to_sru_files(client, auth_headers, db_session, a
     vacation = next(a for a in adjustments["adjustments"] if a["kind"] == "vacation_pay")
     assert vacation["result_effect"] == -10514  # 8 000 + 31,42 % sociala avgifter
     assert vacation["reverse_next_year"] is False
+    # names for the dialog, also for accounts the chart does not have yet
+    assert adjustments["account_names"]["1710"] == "Förutbetalda hyreskostnader"
+    assert adjustments["account_names"]["2960"] == "Upplupna räntekostnader"
 
     checks = client.get(_url(fy, "/checks"), headers=auth_headers).json()
     assert checks["counts"]["blocking"] == 0, [c for c in checks["checks"] if c["severity"] == "blocking"]
