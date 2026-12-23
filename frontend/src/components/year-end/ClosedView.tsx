@@ -149,7 +149,14 @@ export default function ClosedView({ overview, onChanged }: Props) {
       ? `${plan.closing_entries[0].label}–${plan.closing_entries[plan.closing_entries.length - 1].label}`
       : ''
   const base = overview.appropriation_base
-  const dividend = parseAmount(dividendText) ?? 0
+  const parsedDividend = parseAmount(dividendText)
+  const dividendError =
+    parsedDividend === null || parsedDividend < 0
+      ? 'Skriv ett belopp, till exempel 50 000 eller 50 000,00. Skriv 0 om det inte blir någon utdelning.'
+      : base && parsedDividend > base.free_equity
+        ? 'Utdelningen kan inte vara större än det fria egna kapitalet.'
+        : null
+  const dividend = parsedDividend ?? 0
   const rows = declaration?.blocks ?? []
   const page1 = rows.find((b) => b.form === 'INK2')
   const ink2s = rows.find((b) => b.form === 'INK2S')
@@ -316,7 +323,14 @@ export default function ClosedView({ overview, onChanged }: Props) {
                     value={dividendText}
                     onChange={(e) => setDividendText(e.target.value)}
                     className="input w-full font-mono"
+                    aria-invalid={dividendError !== null}
+                    aria-describedby={dividendError ? 'dividend-error' : undefined}
                   />
+                  {dividendError && (
+                    <p id="dividend-error" role="alert" className="mt-1 text-sm text-red-700">
+                      {dividendError}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="label" htmlFor="meeting-date">
@@ -331,13 +345,17 @@ export default function ClosedView({ overview, onChanged }: Props) {
                   />
                 </div>
               </div>
-              <p className="text-sm text-gray-700">Balanseras i ny räkning: {formatKr(base.free_equity - dividend)}.</p>
-              <p className="font-mono text-xs text-gray-600">
-                D 2098 {formatAmount(base.carried)} · K 2898 {formatAmount(dividend)} · K 2091 {formatAmount(base.carried - dividend)}
-              </p>
+              {!dividendError && (
+                <>
+                  <p className="text-sm text-gray-700">Balanseras i ny räkning: {formatKr(base.free_equity - dividend)}.</p>
+                  <p className="font-mono text-xs text-gray-600">
+                    D 2098 {formatAmount(base.carried)} · K 2898 {formatAmount(dividend)} · K 2091 {formatAmount(base.carried - dividend)}
+                  </p>
+                </>
+              )}
               <button
                 type="button"
-                disabled={busy || !meetingDate || dividend > base.free_equity}
+                disabled={busy || !meetingDate || dividendError !== null}
                 onClick={() =>
                   act(() => yearEndApi.appropriation(fy.id, meetingDate, dividend), 'Vinstdispositionen är bokförd')
                 }

@@ -23,7 +23,7 @@ from app.schemas.verification import (
     VerificationResponse,
     VerificationUpdate,
 )
-from app.services import ledger_service
+from app.services import fixed_asset_service, ledger_service, year_end_closing_service
 
 router = APIRouter()
 
@@ -369,6 +369,9 @@ async def delete_verification(
         {"payment_verification_id": None}
     )
 
+    fixed_asset_service.undo_disposal(db, verification_id)
+    year_end_closing_service.undo_appropriation(db, verification_id, current_user)
+
     # Delete verification (cascade will delete lines)
     db.delete(verification)
     db.commit()
@@ -412,6 +415,11 @@ async def reverse_verification(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    # Cancelled within its own year, the disposal or vinstdisposition never happened.
+    # A reversal in a later year is a correction there; the earlier year keeps its history.
+    if reversal.fiscal_year_id == verification.fiscal_year_id:
+        fixed_asset_service.undo_disposal(db, verification.id)
+        year_end_closing_service.undo_appropriation(db, verification.id, current_user)
     db.commit()
     db.refresh(reversal)
     return _response(db, reversal)

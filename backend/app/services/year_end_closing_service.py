@@ -346,6 +346,16 @@ def validate_adjustment(adj: YearEndAdjustment) -> None:
     for account in (adj.debit_account, adj.credit_account):
         if not (1000 <= account <= 8989):
             raise ClosingError(f"Konto {account} kan inte användas i en justering")
+        if 2600 <= account <= 2699:
+            raise ClosingError(
+                f"Konto {account} är ett momskonto. Bokslutets poster får inte ändra momsen: bokför en vanlig "
+                "verifikation i en öppen momsperiod."
+            )
+        if account >= 8900:
+            raise ClosingError(
+                f"Konto {account} är ett skattekonto. Skatten räknas ut i steget Skatt och resultat och bokförs "
+                "när bokslutet slutförs."
+            )
     if adj.debit_account == adj.credit_account:
         raise ClosingError("Debet- och kreditkonto måste vara olika")
     amount = _d(adj.amount)
@@ -856,6 +866,9 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             allocation = min(max(_kr_down(_d(closing.pfond_amount)), ZERO), max_allocation)
         else:
             allocation = max_allocation
+        # What is booked by hand stays booked, so it is deducted as well (up to the limit)
+        chosen_allocation = allocation
+        allocation = max(allocation, min(existing_allocation, max_allocation))
         new_allocation = allocation - existing_allocation
         fund_account = account_service.periodiseringsfond_account(tax_year)
         if new_allocation > 0:
@@ -866,16 +879,21 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             ]
             entries.append(PlannedEntry("fund_allocation", label, end, "closing", lines))
             current = _apply(current, lines)
-        elif new_allocation < 0:
+        elif chosen_allocation < existing_allocation:
             notes.append(
                 "Mer än det valda beloppet är redan avsatt till periodiseringsfond för hand. "
                 "Rätta den verifikationen om avsättningen ska minska."
+            )
+        if existing_allocation > max_allocation:
+            notes.append(
+                f"Avsättningen som är bokförd för hand är större än den högsta tillåtna ({_kr_text(max_allocation)}). "
+                "Bara den tillåtna delen är avdragen i skatteberäkningen."
             )
 
         taxable = taxable_before_allocation - allocation
         tax_base = tax_rates.round_down_to_ten(taxable) if taxable > 0 else ZERO
         tax_total = tax_rates.corporate_tax(taxable, rates) if taxable > 0 else ZERO
-        booked_tax = _sum_range(balances, 8900, 8989)
+        booked_tax = _sum_range(current, 8900, 8989)
         new_tax = tax_total - booked_tax
         if new_tax:
             label = "Skatt på årets resultat"
@@ -2345,6 +2363,13 @@ def reopen(
 
     if not reason or not reason.strip():
         raise ClosingError("Skriv varför året öppnas igen")
+    next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+    if (
+        closing.status in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
+        and next_year is not None
+        and next_year.is_closed
+    ):
+        raise ClosingError(f"{next_year.label} är stängt. Öppna det året först.")
     if closing.status == ClosingStatus.CLOSED_ELSEWHERE:
         fiscal_year.is_closed = False
         closing.status = ClosingStatus.IN_PROGRESS
@@ -2362,9 +2387,6 @@ def reopen(
         raise ClosingError(
             "Vinstdispositionen är bokförd. Årsstämman har fastställt bokslutet, så året kan inte öppnas."
         )
-    next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
-    if next_year is not None and next_year.is_closed:
-        raise ClosingError(f"{next_year.label} är stängt. Öppna det året först.")
 
     fiscal_year.is_closed = False
     db.flush()
@@ -2459,6 +2481,18 @@ def book_appropriation(
     closing.appropriation_verification_id = verification.id
     add_event(db, closing, "appropriation", user, details={"verification": verification.id, "dividend": str(dividend)})
     return verification
+
+
+def undo_appropriation(db: Session, verification_id: int, user: User | None) -> None:
+    """The verification of a vinstdisposition is cancelled: it can be booked again."""
+    for closing in (
+        db.query(YearEndClosing).filter(YearEndClosing.appropriation_verification_id == verification_id).all()
+    ):
+        closing.appropriation_verification_id = None
+        closing.meeting_date = None
+        closing.dividend = None
+        add_event(db, closing, "appropriation_undone", user, details={"verification": verification_id})
+    db.flush()
 
 
 FILING_KINDS = {"declaration": "declaration_filed_on", "annual_report": "annual_report_filed_on"}
@@ -2798,6 +2832,7 @@ def overview(
     profile = company_forms.get_profile(company)
     previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
     previous_closing = get_closing(db, previous) if previous else None
+    following = fiscal_year_service.next_fiscal_year(db, fiscal_year)
     deadlines = [
         d.as_dict()
         for d in sorted(deadline_service.annual_deadlines(db, company, fiscal_year, today=today), key=lambda d: d.due)
@@ -2867,6 +2902,7 @@ def overview(
             and not closing.declaration_filed_on
             and not closing.annual_report_filed_on
             and not closing.appropriation_verification_id
+            and not (following is not None and following.is_closed)
         ),
         "is_admin": bool(user and user.is_admin),
     }
