@@ -6,11 +6,15 @@ filers above the large-company threshold (not modelled: Reknir companies are
 small). A date on a Saturday, Sunday, public holiday, midsommarafton, julafton
 or nyårsafton moves to the next working day (Skatteförfarandelagen 2 kap. 4 §).
 
-Annual, for limited companies (org number starting with 5):
-- INK2 income tax return: 1 Nov / 15 Dec / 1 Mar / 1 Jul depending on the
-  month the fiscal year ends (Jan–Apr / May–Jun / Jul–Aug / Sep–Dec).
-- Årsredovisning to Bolagsverket: 7 months after the fiscal year end.
-- Årsstämma: within 6 months after the fiscal year end.
+Annual, depending on the company form (see company_forms; a company without a
+chosen form is judged from its organisation number):
+- Aktiebolag
+  - INK2 income tax return: 1 Nov / 15 Dec / 1 Mar / 1 Jul depending on the
+    month the fiscal year ends (Jan–Apr / May–Jun / Jul–Aug / Sep–Dec).
+  - Årsredovisning to Bolagsverket: 7 months after the fiscal year end.
+  - Årsstämma: within 6 months after the fiscal year end.
+- Enskild firma: Inkomstdeklaration 1 with the NE appendix, 2 May the year
+  after the (calendar) fiscal year.
 """
 
 from __future__ import annotations
@@ -20,19 +24,19 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models.company import Company, VATReportingPeriod
+from app.models.company import Company, CompanyForm, VATReportingPeriod
 from app.models.fiscal_year import FiscalYear
-from app.services import ledger_service
+from app.services import company_forms, ledger_service
 
 
 @dataclass
 class Deadline:
-    kind: str  # vat | ink2 | annual_report | annual_meeting
+    kind: str  # vat | ink2 | ne | annual_report | annual_meeting
     title: str
     period_start: date | None
     period_end: date | None
     due: date
-    status: str  # open | locked | past
+    status: str  # open | locked | past | done
     days_left: int
 
     def as_dict(self) -> dict:
@@ -158,9 +162,63 @@ def ink2_due_date(fy_end: date) -> date:
     return next_working_day(due)
 
 
-def _is_limited_company(company: Company) -> bool:
-    digits = "".join(ch for ch in (company.org_number or "") if ch.isdigit())
-    return digits.startswith("5")
+def ne_due_date(fy_end: date) -> date:
+    """Inkomstdeklaration 1 (with the NE appendix) is due 2 May the year after."""
+    return next_working_day(date(fy_end.year + 1, 5, 2))
+
+
+def _annual_deadlines(form: CompanyForm | None, fy: FiscalYear) -> list[tuple[str, str, date]]:
+    end = fy.end_date
+    if form == CompanyForm.LIMITED_COMPANY:
+        return [
+            ("ink2", f"Inkomstdeklaration 2 för {fy.label}", ink2_due_date(end)),
+            (
+                "annual_report",
+                f"Årsredovisning {fy.label} till Bolagsverket",
+                next_working_day(_add_months(end + timedelta(days=1), 7) - timedelta(days=1)),
+            ),
+            (
+                "annual_meeting",
+                f"Årsstämma för {fy.label}",
+                next_working_day(_add_months(end + timedelta(days=1), 6) - timedelta(days=1)),
+            ),
+        ]
+    if form == CompanyForm.SOLE_TRADER:
+        return [("ne", f"Inkomstdeklaration 1 med NE-bilaga för {fy.label}", ne_due_date(end))]
+    return []
+
+
+def annual_deadlines(
+    db: Session, company: Company, fiscal_year: FiscalYear, *, today: date | None = None
+) -> list[Deadline]:
+    """The year's tax return, annual report and annual meeting. A deadline is done
+    once the year-end closing marks it: the return or the report as filed, the
+    meeting by its booked appropriation."""
+    from app.models.year_end_closing import YearEndClosing
+
+    today = today or date.today()
+    form = company_forms.effective_form(company)
+    closing = db.query(YearEndClosing).filter(YearEndClosing.fiscal_year_id == fiscal_year.id).first()
+    out = []
+    for kind, title, due in _annual_deadlines(form, fiscal_year):
+        done = closing is not None and (
+            (kind in ("ink2", "ne") and closing.declaration_filed_on is not None)
+            or (kind == "annual_report" and closing.annual_report_filed_on is not None)
+            or (kind == "annual_meeting" and closing.appropriation_verification_id is not None)
+        )
+        status = "done" if done else ("past" if due < today else "open")
+        out.append(
+            Deadline(
+                kind=kind,
+                title=title,
+                period_start=fiscal_year.start_date,
+                period_end=fiscal_year.end_date,
+                due=due,
+                status=status,
+                days_left=(due - today).days,
+            )
+        )
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -198,35 +256,9 @@ def upcoming_deadlines(
                 )
             )
 
-    if _is_limited_company(company):
-        fiscal_years = db.query(FiscalYear).filter(FiscalYear.company_id == company.id).all()
-        for fy in fiscal_years:
-            end = fy.end_date
-            for kind, title, due in (
-                ("ink2", f"Inkomstdeklaration 2 för {fy.label}", ink2_due_date(end)),
-                (
-                    "annual_report",
-                    f"Årsredovisning {fy.label} till Bolagsverket",
-                    next_working_day(_add_months(end + timedelta(days=1), 7) - timedelta(days=1)),
-                ),
-                (
-                    "annual_meeting",
-                    f"Årsstämma för {fy.label}",
-                    next_working_day(_add_months(end + timedelta(days=1), 6) - timedelta(days=1)),
-                ),
-            ):
-                status = "locked" if fy.is_closed else ("past" if due < today else "open")
-                items.append(
-                    Deadline(
-                        kind=kind,
-                        title=title,
-                        period_start=fy.start_date,
-                        period_end=end,
-                        due=due,
-                        status=status,
-                        days_left=(due - today).days,
-                    )
-                )
+    fiscal_years = db.query(FiscalYear).filter(FiscalYear.company_id == company.id).all()
+    for fy in fiscal_years:
+        items.extend(annual_deadlines(db, company, fy, today=today))
 
     window_start = today - timedelta(days=include_past_days)
     window_end = today + timedelta(days=horizon_days)

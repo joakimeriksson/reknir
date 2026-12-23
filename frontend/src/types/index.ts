@@ -16,6 +16,11 @@ export enum AccountingBasis {
   CASH = 'cash',
 }
 
+export enum CompanyForm {
+  LIMITED_COMPANY = 'limited_company',
+  SOLE_TRADER = 'sole_trader',
+}
+
 export enum VATReportingPeriod {
   MONTHLY = 'monthly',
   QUARTERLY = 'quarterly',
@@ -38,6 +43,7 @@ export interface Company {
   city?: string
   phone?: string
   email?: string
+  company_form?: CompanyForm | null
   fiscal_year_start: string
   fiscal_year_end: string
   accounting_basis: AccountingBasis
@@ -114,12 +120,12 @@ export interface VerificationGap {
 }
 
 export interface Deadline {
-  kind: 'vat' | 'ink2' | 'annual_report' | 'annual_meeting'
+  kind: 'vat' | 'ink2' | 'ne' | 'annual_report' | 'annual_meeting'
   title: string
   period_start: string | null
   period_end: string | null
   due: string
-  status: 'open' | 'locked' | 'past'
+  status: 'open' | 'locked' | 'past' | 'done'
   days_left: number
 }
 
@@ -288,6 +294,7 @@ export interface BalanceSheet {
     total: number
   }
   current_year_result: number
+  result_booked_to_equity?: number
   total_liabilities_and_equity: number
   balanced: boolean
 }
@@ -886,4 +893,506 @@ export interface AIUpload {
   mime_type: string
   size_bytes: number
   created_at: string
+}
+
+// =============================================================================
+// Fixed asset register (anläggningsregister)
+// =============================================================================
+
+export interface AssetCategory {
+  key: string
+  label: string
+  asset_account: number
+  accumulated_account: number
+  expense_account: number
+}
+
+export interface FixedAssetYear {
+  fiscal_year_id: number
+  fiscal_year_label: string
+  accumulated_start: number
+  depreciation: number
+  accumulated_end: number
+  book_value_end: number
+  booked: boolean
+  disposed_in_year: boolean
+}
+
+export interface FixedAsset {
+  id: number
+  company_id: number
+  name: string
+  description?: string | null
+  category: string
+  category_label: string
+  asset_account: number
+  accumulated_account: number
+  expense_account: number
+  acquisition_date: string
+  acquisition_cost: number
+  residual_value: number
+  useful_life_months: number
+  opening_accumulated_depreciation: number
+  opening_accumulated_as_of?: string | null
+  purchase_verification_id?: number | null
+  purchase_verification_label?: string | null
+  disposed_date?: string | null
+  disposal_amount?: number | null
+  disposal_verification_id?: number | null
+  has_booked_depreciation: boolean
+  year?: FixedAssetYear | null
+}
+
+export interface FixedAssetPlanRow {
+  label: string
+  start_date: string
+  end_date: string
+  fiscal_year_id?: number | null
+  depreciation: number
+  accumulated: number
+  book_value: number
+  status: 'booked' | 'pending' | 'plan'
+}
+
+export interface FixedAssetDetail extends FixedAsset {
+  plan: FixedAssetPlanRow[]
+}
+
+export interface AssetReconciliationRow {
+  account_number: number
+  name: string
+  kind: 'asset' | 'accumulated'
+  register: number
+  ledger: number
+  difference: number
+}
+
+export interface FixedAssetRegister {
+  fiscal_year_id: number
+  fiscal_year_label: string
+  fiscal_year_end: string
+  assets: FixedAsset[]
+  totals: {
+    acquisition_cost: number
+    depreciation: number
+    accumulated_end: number
+    book_value_end: number
+  }
+  depreciation_booked: boolean
+  reconciliation: AssetReconciliationRow[]
+  reconciled: boolean
+  half_price_base_amount: number
+  categories: AssetCategory[]
+}
+
+export interface PurchaseCandidate {
+  verification_id: number
+  label: string
+  transaction_date: string
+  description: string
+  account_number: number
+  amount: number
+  // what the asset gets when it stays on the account it was bought on
+  category: string
+  accumulated_account: number
+}
+
+export interface FixedAssetInput {
+  company_id: number
+  name: string
+  description?: string | null
+  category: string
+  // only when they differ from the category's accounts
+  asset_account?: number
+  accumulated_account?: number
+  acquisition_date: string
+  acquisition_cost: number
+  residual_value: number
+  useful_life_months: number
+  opening_accumulated_depreciation: number
+  opening_accumulated_as_of?: string | null
+  purchase_verification_id?: number | null
+}
+
+export interface FixedAssetDisposeInput {
+  disposed_date: string
+  sale_amount: number
+  vat_amount: number
+  counter_account: number
+}
+
+// =============================================================================
+// Year-end closing (bokslut)
+// =============================================================================
+
+export type ClosingStatus = 'not_started' | 'in_progress' | 'completed' | 'closed_elsewhere'
+
+export interface ClosingStep {
+  number: number
+  key: 'check' | 'adjust' | 'tax' | 'review' | 'complete'
+  label: string
+}
+
+export interface CompanyFormProfile {
+  form: CompanyForm
+  label: string
+  short_label: string
+  result_account: number
+  carried_result_account: number
+  books_income_tax: boolean
+  periodiseringsfond_in_books: boolean
+  periodiseringsfond_max_rate: string
+  has_profit_appropriation: boolean
+  requires_calendar_year: boolean
+  tax_return: 'INK2' | 'NE'
+  tax_return_label: string
+  annual_report_required: boolean
+  annual_meeting_required: boolean
+  description: string
+}
+
+export interface ClosingAcknowledgement {
+  code: string
+  note: string
+  user: string | null
+  at: string
+}
+
+export interface ClosingOverview {
+  fiscal_year: { id: number; label: string; start_date: string; end_date: string; is_closed: boolean }
+  status: ClosingStatus
+  current_step: number
+  steps: ClosingStep[]
+  year_ended: boolean
+  company: {
+    name: string
+    org_number: string
+    company_form: CompanyForm | null
+    accounting_basis: AccountingBasis
+    is_vat_registered: boolean
+    vat_reporting_period: VATReportingPeriod
+  }
+  profile: CompanyFormProfile | null
+  suggested_company_form: CompanyForm | null
+  series: string | null
+  completed_at: string | null
+  completed_by: string | null
+  declaration_filed_on: string | null
+  annual_report_filed_on: string | null
+  meeting_date: string | null
+  dividend: number | null
+  appropriation_verification_id: number | null
+  acknowledgements: ClosingAcknowledgement[]
+  events: { event: string; reason: string | null; user_name: string | null; created_at: string }[]
+  previous_year: { id: number; label: string; is_closed: boolean; status: ClosingStatus } | null
+  deadlines: Deadline[]
+  appropriation_base: { retained: number; carried: number; free_equity: number; meeting_year_label: string } | null
+  can_reopen: boolean
+  is_admin: boolean
+}
+
+export interface ClosingCheckAction {
+  type: 'link' | 'mark_closed' | 'carry_opening_balances' | 'cash_cutoff' | 'anchor'
+  label: string
+  to?: string
+  fiscal_year_id?: number
+}
+
+export interface ClosingCheck {
+  code: string
+  severity: 'ok' | 'warning' | 'blocking'
+  title: string
+  detail: string
+  action: ClosingCheckAction | null
+  acknowledged: ClosingAcknowledgement | null
+}
+
+export interface ClosingReconciliation {
+  account_number: number
+  name: string
+  kind: 'bank' | 'cash' | 'tax_account'
+  source: string
+  ledger_balance: number
+  statement_balance: number | null
+  difference: number | null
+  status: 'ok' | 'differs' | 'missing'
+  note: string | null
+  updated_by: string | null
+}
+
+export interface ClosingChecklistItem {
+  key: string
+  title: string
+  hint: string | null
+  link: string | null
+  status: 'open' | 'done' | 'not_applicable'
+  note: string | null
+  updated_by: string | null
+}
+
+export interface CutoffCandidate {
+  kind: 'customer' | 'supplier'
+  id: number
+  label: string
+  invoice_date: string
+  total_amount: number
+  vat_amount: number
+  open_amount: number
+  open_vat: number
+  later_payments: { date: string; amount: number }[]
+}
+
+export interface ClosingChecks {
+  checks: ClosingCheck[]
+  counts: { ok: number; warning: number; acknowledged: number; blocking: number }
+  reconciliations: ClosingReconciliation[]
+  checklist: ClosingChecklistItem[]
+  cash_cutoff: CutoffCandidate[]
+}
+
+export interface AdjustmentKind {
+  key: string
+  label: string
+  description: string
+  posting: string
+  debit_account: number | null
+  credit_account: number | null
+  reverse_next_year: boolean
+  amount_is_balance: boolean
+}
+
+export interface ClosingAdjustment {
+  id: number
+  kind: string
+  kind_label: string
+  description: string
+  debit_account: number
+  debit_account_name: string
+  credit_account: number
+  credit_account_name: string
+  amount: number
+  reverse_next_year: boolean
+  result_effect: number
+}
+
+// An account a stock is kept on, and the account its change is booked on
+export interface StockAccount {
+  account: number
+  change_account: number
+}
+
+export interface ClosingAdjustments {
+  kinds: AdjustmentKind[]
+  adjustments: ClosingAdjustment[]
+  depreciation: {
+    assets: {
+      id: number
+      name: string
+      acquisition_date: string
+      acquisition_cost: number
+      depreciation: number
+      expense_account: number
+      accumulated_account: number
+    }[]
+    total: number
+  }
+  result: { before_closing: number; depreciation: number; adjustments: number; after_adjustments: number }
+  accrual_limit: number
+  accrual_help: string
+  stock_accounts: StockAccount[]
+  stock_exempt_up_to: number | null
+  other_accounts: number[]
+  vacation_social_fee_rate: number
+  account_names: Record<string, string>
+  balances: Record<string, number>
+}
+
+export interface AdjustmentInput {
+  kind: string
+  description: string
+  debit_account: number
+  credit_account: number
+  amount: number
+  reverse_next_year?: boolean
+}
+
+export interface ClosingFund {
+  account_number: number
+  name: string
+  year: number | null
+  opening: number
+  balance: number
+  reverse_by_year: number | null
+  mandatory: boolean
+  reverse: boolean
+  reversible: boolean
+  uplift_rate: number
+}
+
+export interface TaxAccountRow {
+  account_number: number
+  name: string
+  amount: number
+}
+
+export type ContributionCategoryKey = 'full' | 'pension_only' | 'none' | 'passive'
+
+export interface ClosingTaxComputation {
+  kind: 'INK2' | 'NE'
+  result_after_adjustments?: number
+  fund_reversals?: number
+  other_dispositions?: number
+  non_deductible: number
+  non_deductible_extra: number
+  non_deductible_accounts: (TaxAccountRow & { included: boolean })[]
+  tax_free: number
+  tax_free_extra: number
+  tax_free_accounts: (TaxAccountRow & { included: boolean })[]
+  // särskild löneskatt on pension costs; null when there are none
+  pension_tax?: {
+    base: number
+    base_auto: number
+    base_overridden: boolean
+    rate: number
+    tax: number
+    booked_before: number
+    to_book: number
+    overbooked: number
+  } | null
+  previous_loss: number
+  previous_loss_auto: number
+  previous_loss_overridden: boolean
+  funds_at_start?: number
+  schablon_rate?: number
+  schablon?: number
+  schablon_months?: number
+  uplift?: number
+  taxable_before_allocation?: number
+  max_allocation: number
+  allocation: number
+  allocation_choice: 'max' | 'none' | 'custom'
+  fund_account?: number
+  taxable?: number
+  tax_base?: number
+  tax_rate?: number
+  tax?: number
+  booked_tax_before?: number
+  loss_carried_forward: number
+  rates_estimated: boolean
+  ne?: Record<string, number>
+  // enskild firma: what the NE figures are built on
+  contribution_category?: {
+    key: ContributionCategoryKey
+    source: 'chosen' | 'birth_year' | 'default'
+    suggested: ContributionCategoryKey
+    deduction_rate: number
+    below_floor: boolean
+  }
+  contribution_categories?: { key: ContributionCategoryKey; label: string; contribution_rate: number }[]
+  simplified_accounts?: { value: boolean; suggested: boolean; turnover: number; limit: number }
+  ink1?: { row: string; point: string; label: string }
+  ne_from_previous_closing?: string | null
+  ne_overridden?: Record<string, boolean>
+}
+
+export interface ClosingTax {
+  booked: boolean
+  form: CompanyForm | null
+  result_before_closing: number
+  depreciation: number
+  adjustments_effect: number
+  result_after_adjustments: number
+  final_result: number
+  tax: ClosingTaxComputation
+  funds: ClosingFund[]
+  rates: { year: number; schablon_rate: number; corporate_tax_rate: number; estimated: boolean }
+  notes?: string[]
+  voluntary_reversals?: number[]
+  control_balance?: { equity: number; from_untaxed_reserves: number; share_capital: number; needed: boolean }
+  equity?: { rows: TaxAccountRow[]; total: number }
+}
+
+export interface ClosingUpdateInput {
+  current_step?: number
+  pfond_choice?: 'max' | 'none' | 'custom'
+  pfond_amount?: number | null
+  voluntary_reversals?: number[]
+  non_deductible_extra?: number | null
+  tax_free_extra?: number | null
+  excluded_tax_accounts?: number[]
+  pension_base_override?: number | null
+  ne_simplified_accounts?: boolean | null
+  previous_loss_override?: number | null
+  ne_fund_reversal?: number | null
+  ne_previous_self_employment_deduction?: number | null
+  ne_assessed_contributions?: number | null
+  ne_contribution_category?: ContributionCategoryKey | null
+}
+
+export interface PlanLine {
+  account_number: number
+  account_name: string
+  debit: number
+  credit: number
+  description: string | null
+}
+
+export interface PlanEntry {
+  key?: string
+  id?: number
+  label: string
+  description: string
+  transaction_date: string
+  amount: number
+  lines: PlanLine[]
+  reversed?: boolean
+}
+
+export interface ClosingPlan {
+  booked: boolean
+  series: string
+  closing_entries: PlanEntry[]
+  next_year_entries: PlanEntry[]
+  next_year_label: string | null
+  next_year_start: string
+  total: number
+  final_result: number
+  result_accounts_closed: boolean
+  notes: string[]
+}
+
+export interface ClosingSummary {
+  checks: { ok: number; warning: number; acknowledged: number; blocking: number }
+  checklist: { done: number; total: number }
+  reconciliation: { ok: boolean; rows: number }
+  tax: number | null
+  allocation: number | null
+  final_result: number
+  can_complete: boolean
+  blocking: string[]
+  warnings: string[]
+  open_checklist: string[]
+}
+
+export interface DeclarationField {
+  code: string
+  row: string
+  label: string
+  amount: number
+}
+
+export interface Declaration {
+  form: 'INK2' | 'NE'
+  preliminary: boolean
+  period: { start: string; end: string }
+  blocks: { form: string; title: string; fields: DeclarationField[] }[]
+}
+
+export interface YearClosingStatus {
+  fiscal_year_id: number
+  status: ClosingStatus
+  current_step: number
+  completed_at: string | null
+  declaration_filed_on: string | null
+  annual_report_filed_on: string | null
 }

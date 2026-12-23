@@ -22,6 +22,13 @@ Differences from the original proposal, as built:
 - period locks, gap explanations, reversal links and the audit log (behandlingshistorik)
   are part of the archive since October 2026 (`period_locks.json`, `gap_explanations.json`,
   `audit_log.jsonl` per company, `instance/audit_log.jsonl` for instance-wide entries);
+- the year-end closing data has been part of the archive since December 2026:
+  - the company form (`company_form` in `company.json`)
+  - the fixed asset register with the depreciation booked per year (`fixed_assets.json`)
+  - the year-end closings with their adjustments, reconciliations, checklist and
+    events (`year_end_closings.json`)
+
+  Older archives without these files import as before, and `format_version` is still 1;
 - the SIE cross-check after import reports a warning rather than failing, since
   the ledger rows are inserted verbatim and already checked to balance.
 

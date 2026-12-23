@@ -127,6 +127,7 @@ class CompanyRow(ArchiveModel):
     city: str | None = None
     phone: str | None = None
     email: str | None = None
+    company_form: str | None = None
     fiscal_year_start: date
     fiscal_year_end: date
     accounting_basis: str
@@ -406,6 +407,117 @@ class GapExplanationRow(ArchiveModel):
     created_at: Timestamp
 
 
+class FixedAssetDepreciationRow(ArchiveModel):
+    fiscal_year_id: int
+    amount: Money
+    verification_id: int | None = None
+
+
+class FixedAssetRow(ArchiveModel):
+    """Anläggningsregister: an asset and the depreciation booked on it per fiscal year."""
+
+    id: int
+    name: str
+    description: str | None = None
+    category: str
+    asset_account: int
+    accumulated_account: int
+    expense_account: int
+    acquisition_date: date
+    acquisition_cost: Money
+    residual_value: Money
+    useful_life_months: int
+    opening_accumulated_depreciation: Money
+    opening_accumulated_as_of: date | None = None
+    purchase_verification_id: int | None = None
+    disposed_date: date | None = None
+    disposal_amount: Money | None = None
+    disposal_verification_id: int | None = None
+    created_at: Timestamp
+    depreciations: list[FixedAssetDepreciationRow]
+
+
+class YearEndAdjustmentRow(ArchiveModel):
+    kind: str
+    description: str
+    debit_account: int
+    credit_account: int
+    amount: Money
+    reverse_next_year: bool
+    sort_order: int
+    created_by: str | None = None
+    created_at: Timestamp
+
+
+class YearEndReconciliationRow(ArchiveModel):
+    account_number: int
+    statement_balance: Money | None = None
+    note: str | None = None
+    updated_by: str | None = None
+    updated_at: Timestamp
+
+
+class YearEndChecklistItemRow(ArchiveModel):
+    key: str
+    status: str
+    note: str | None = None
+    updated_by: str | None = None
+    updated_at: Timestamp
+
+
+class YearEndClosingEventRow(ArchiveModel):
+    event: str
+    reason: str | None = None
+    details: str | None = None  # JSON text
+    user_email: str | None = None
+    user_name: str | None = None
+    created_at: Timestamp
+
+
+class YearEndClosingRow(ArchiveModel):
+    """Bokslut for a fiscal year: the answers given, what was booked, filing dates.
+    Verification ids are archive-local like every other id."""
+
+    id: int
+    fiscal_year_id: int
+    status: str
+    current_step: int
+    series: str | None = None
+    pfond_choice: str
+    pfond_amount: Money | None = None
+    voluntary_reversals: list[int] = Field(default_factory=list)
+    non_deductible_extra: Money | None = None
+    tax_free_extra: Money | None = None
+    excluded_tax_accounts: list[int] = Field(default_factory=list)
+    pension_base_override: Money | None = None
+    previous_loss_override: Money | None = None
+    ne_fund_reversal: Money | None = None
+    ne_previous_self_employment_deduction: Money | None = None
+    ne_assessed_contributions: Money | None = None
+    ne_contribution_category: str | None = None
+    ne_simplified_accounts: bool | None = None
+    acknowledgements: list[dict] = Field(default_factory=list)
+    verification_ids: list[int] = Field(default_factory=list)
+    next_year_verification_ids: list[int] = Field(default_factory=list)
+    cutoff_verification_ids: list[int] = Field(default_factory=list)
+    all_verification_ids: list[int] = Field(default_factory=list)
+    period_lock_id: int | None = None
+    summary: dict | None = None
+    completed_at: Timestamp | None = None
+    completed_by: str | None = None
+    declaration_filed_on: date | None = None
+    annual_report_filed_on: date | None = None
+    meeting_date: date | None = None
+    dividend: Money | None = None
+    appropriation_verification_id: int | None = None
+    created_at: Timestamp
+    updated_at: Timestamp
+    adjustments: list[YearEndAdjustmentRow] = Field(default_factory=list)
+    reconciliations: list[YearEndReconciliationRow] = Field(default_factory=list)
+    checklist_items: list[YearEndChecklistItemRow] = Field(default_factory=list)
+    events: list[YearEndClosingEventRow] = Field(default_factory=list)
+
+
 class AuditLogRow(ArchiveModel):
     """Behandlingshistorik. record_id refers to the archive-local id of the row in table_name."""
 
@@ -469,6 +581,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "attachment": AttachmentRow,
     "period_lock": PeriodLockRow,
     "gap_explanation": GapExplanationRow,
+    "fixed_asset": FixedAssetRow,
+    "year_end_closing": YearEndClosingRow,
     "audit_log": AuditLogRow,
     "chat_session": ChatSessionRow,
     "ai_upload": AIUploadRow,

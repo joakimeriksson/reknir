@@ -7,11 +7,19 @@ from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invitation import Invitation
 from app.models.invoice import Invoice, InvoiceLine, SupplierInvoice, SupplierInvoiceLine
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
 from app.models.user import CompanyUser, User
 from app.models.verification import TransactionLine, Verification
+from app.models.year_end_closing import (
+    YearEndAdjustment,
+    YearEndChecklistItem,
+    YearEndClosing,
+    YearEndClosingEvent,
+    YearEndReconciliation,
+)
 
 __all__ = [
     "Account",
@@ -36,8 +44,15 @@ __all__ = [
     "SupplierInvoiceLine",
     "DefaultAccount",
     "FiscalYear",
+    "FixedAsset",
+    "FixedAssetDepreciation",
     "Expense",
     "User",
     "CompanyUser",
     "Invitation",
+    "YearEndClosing",
+    "YearEndAdjustment",
+    "YearEndReconciliation",
+    "YearEndChecklistItem",
+    "YearEndClosingEvent",
 ]

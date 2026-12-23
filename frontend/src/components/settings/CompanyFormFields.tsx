@@ -1,4 +1,5 @@
-import { AccountingBasis, VATReportingPeriod } from '@/types'
+import { AccountingBasis, CompanyForm, VATReportingPeriod } from '@/types'
+import { COMPANY_FORM_LABELS, suggestCompanyForm } from '@/utils/companyForm'
 
 export interface CompanyFormData {
   name: string
@@ -8,6 +9,7 @@ export interface CompanyFormData {
   city: string
   phone: string
   email: string
+  company_form: CompanyForm | null
   fiscal_year_start: string
   fiscal_year_end: string
   vat_number: string
@@ -24,6 +26,7 @@ export const emptyCompanyForm = (): CompanyFormData => ({
   city: '',
   phone: '',
   email: '',
+  company_form: null,
   fiscal_year_start: new Date().getFullYear() + '-01-01',
   fiscal_year_end: new Date().getFullYear() + '-12-31',
   vat_number: '',
@@ -59,6 +62,8 @@ interface Props {
 }
 
 export default function CompanyFormFields({ form: companyForm, onChange: setCompanyForm }: Props) {
+  const suggestedForm = suggestCompanyForm(companyForm.org_number)
+
   return (
     <>
       {/* Grunduppgifter */}
@@ -92,6 +97,53 @@ export default function CompanyFormFields({ form: companyForm, onChange: setComp
             />
             <p className="mt-1 text-xs text-gray-500">
               10 siffror, med eller utan bindestreck (t.ex. 123456-7890)
+            </p>
+          </div>
+          <div>
+            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1" htmlFor="company-form">
+              Bolagsform *
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">Ny</span>
+            </label>
+            <select
+              id="company-form"
+              value={companyForm.company_form ?? ''}
+              onChange={(e) =>
+                setCompanyForm({
+                  ...companyForm,
+                  company_form: e.target.value ? (e.target.value as CompanyForm) : null,
+                })
+              }
+              className="w-full px-3 py-2 border border-gray-300 rounded-md bg-white"
+            >
+              <option value="">Välj bolagsform</option>
+              <option value={CompanyForm.LIMITED_COMPANY}>{COMPANY_FORM_LABELS[CompanyForm.LIMITED_COMPANY]}</option>
+              <option value={CompanyForm.SOLE_TRADER}>{COMPANY_FORM_LABELS[CompanyForm.SOLE_TRADER]}</option>
+              <option value="partnership" disabled>Handelsbolag (kommer senare)</option>
+              <option value="economic_association" disabled>Ekonomisk förening (kommer senare)</option>
+            </select>
+            {!companyForm.company_form && suggestedForm ? (
+              <p className="mt-1 text-xs text-gray-600">
+                Organisationsnumret tyder på {COMPANY_FORM_LABELS[suggestedForm].toLowerCase()}.{' '}
+                <button
+                  type="button"
+                  onClick={() => setCompanyForm({ ...companyForm, company_form: suggestedForm })}
+                  className="font-medium text-primary-700 underline hover:text-primary-800"
+                >
+                  Välj {COMPANY_FORM_LABELS[suggestedForm].toLowerCase()}
+                </button>
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-gray-500">
+                Nummer som börjar på 5 tillhör aktiebolag. En enskild firma har ägarens personnummer.
+              </p>
+            )}
+          </div>
+          <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+            <p className="font-semibold">Varför behövs bolagsformen?</p>
+            <p className="mt-1">
+              Den styr bokslutet: vilka konton för eget kapital som används, om skatt ska bokföras och vilken
+              deklaration som tas fram (INK2 för aktiebolag, NE-bilaga för enskild firma). Den styr också
+              deadlines på översikten.
             </p>
           </div>
         </div>

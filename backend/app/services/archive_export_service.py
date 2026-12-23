@@ -55,10 +55,12 @@ from app.models.customer import Customer, Supplier
 from app.models.default_account import DefaultAccount
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset
 from app.models.invoice import Invoice, SupplierInvoice
 from app.models.posting_template import PostingTemplate
 from app.models.user import CompanyUser, User
 from app.models.verification import Verification
+from app.models.year_end_closing import YearEndClosing
 from app.schemas import archive as fmt
 from app.services.sie4_service import export_sie4
 from app.services.storage import UPLOADS_DIR
@@ -138,7 +140,7 @@ class _ZipWriter:
 # ---------------------------------------------------------------------------
 
 _COMPANY_FIELDS = [
-    "id", "name", "org_number", "address", "postal_code", "city", "phone", "email",
+    "id", "name", "org_number", "address", "postal_code", "city", "phone", "email", "company_form",
     "fiscal_year_start", "fiscal_year_end", "accounting_basis", "vat_reporting_period",
     "is_vat_registered", "logo_filename", "payment_type", "bankgiro_number", "plusgiro_number",
     "clearing_number", "account_number", "iban", "bic",
@@ -441,6 +443,93 @@ class CompanyExporter:
             for g in self._q(VerificationGapExplanation).order_by(VerificationGapExplanation.id).all()
         ]
 
+    def fixed_assets(self) -> list[fmt.FixedAssetRow]:
+        rows = []
+        for a in self._q(FixedAsset).order_by(FixedAsset.id).all():
+            d = _fields(
+                a,
+                [
+                    "id", "name", "description", "category", "asset_account", "accumulated_account",
+                    "expense_account", "acquisition_date", "acquisition_cost", "residual_value",
+                    "useful_life_months", "opening_accumulated_depreciation", "opening_accumulated_as_of",
+                    "purchase_verification_id", "disposed_date", "disposal_amount", "disposal_verification_id",
+                    "created_at",
+                ],
+            )  # fmt: skip
+            depreciations = [
+                fmt.FixedAssetDepreciationRow(
+                    fiscal_year_id=dep.fiscal_year_id, amount=dep.amount, verification_id=dep.verification_id
+                )
+                for dep in sorted(a.depreciations, key=lambda x: x.fiscal_year_id)
+            ]
+            rows.append(fmt.FixedAssetRow(**d, depreciations=depreciations))
+        return rows
+
+    def year_end_closings(self) -> list[fmt.YearEndClosingRow]:
+        rows = []
+        for c in self._q(YearEndClosing).order_by(YearEndClosing.id).all():
+            d = _fields(
+                c,
+                [
+                    "id", "fiscal_year_id", "status", "current_step", "series", "pfond_choice", "pfond_amount",
+                    "non_deductible_extra", "tax_free_extra", "pension_base_override", "previous_loss_override",
+                    "ne_fund_reversal", "ne_simplified_accounts",
+                    "ne_previous_self_employment_deduction", "ne_assessed_contributions", "ne_contribution_category",
+                    "period_lock_id",
+                    "completed_at", "completed_by", "declaration_filed_on", "annual_report_filed_on",
+                    "meeting_date", "dividend", "appropriation_verification_id", "created_at", "updated_at",
+                ],
+            )  # fmt: skip
+            rows.append(
+                fmt.YearEndClosingRow(
+                    **d,
+                    voluntary_reversals=c.get_list("voluntary_reversals"),
+                    excluded_tax_accounts=c.get_list("excluded_tax_accounts"),
+                    acknowledgements=c.get_list("acknowledgements"),
+                    verification_ids=c.get_list("verification_ids"),
+                    next_year_verification_ids=c.get_list("next_year_verification_ids"),
+                    cutoff_verification_ids=c.get_list("cutoff_verification_ids"),
+                    all_verification_ids=c.get_list("all_verification_ids"),
+                    summary=c.get_summary() or None,
+                    adjustments=[
+                        fmt.YearEndAdjustmentRow(
+                            **_fields(
+                                a,
+                                [
+                                    "kind",
+                                    "description",
+                                    "debit_account",
+                                    "credit_account",
+                                    "amount",
+                                    "reverse_next_year",
+                                    "sort_order",
+                                    "created_by",
+                                    "created_at",
+                                ],
+                            )  # fmt: skip
+                        )
+                        for a in c.adjustments
+                    ],
+                    reconciliations=[
+                        fmt.YearEndReconciliationRow(
+                            **_fields(r, ["account_number", "statement_balance", "note", "updated_by", "updated_at"])
+                        )
+                        for r in sorted(c.reconciliations, key=lambda x: x.account_number)
+                    ],
+                    checklist_items=[
+                        fmt.YearEndChecklistItemRow(**_fields(i, ["key", "status", "note", "updated_by", "updated_at"]))
+                        for i in sorted(c.checklist_items, key=lambda x: x.key)
+                    ],
+                    events=[
+                        fmt.YearEndClosingEventRow(
+                            **_fields(e, ["event", "reason", "details", "user_email", "user_name", "created_at"])
+                        )
+                        for e in c.events
+                    ],
+                )
+            )
+        return rows
+
     def audit_log(self) -> list[fmt.AuditLogRow]:
         return [_audit_row(a) for a in self._q(AuditLog).order_by(AuditLog.id).all()]
 
@@ -625,6 +714,8 @@ def export_archive(
                 ("attachments", "jsonl", exp.attachments()),
                 ("period_locks", "json", exp.period_locks()),
                 ("gap_explanations", "json", exp.gap_explanations()),
+                ("fixed_assets", "json", exp.fixed_assets()),
+                ("year_end_closings", "json", exp.year_end_closings()),
                 ("audit_log", "jsonl", exp.audit_log()),
             ]
             for name, kind, rows in tables:

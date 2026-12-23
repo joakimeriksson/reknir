@@ -224,19 +224,36 @@
 
 ### 4.3 Årsbokslut
 - [ ] **Periodavslut**
-  - Låsa perioder
+  - [x] Låsa perioder
   - Avstämningsrutiner
   - Period-checklistor
 
-- [ ] **Årsbokslut**
-  - Avskrivningar
-  - Periodiseringar
-  - Bokslutsdispositioner
+- [x] **Årsbokslut** (guide under Bokslut för aktiebolag och enskild firma)
+  - [x] Avskrivningar (anläggningsregister)
+  - [x] Periodiseringar
+  - [x] Bokslutsdispositioner (periodiseringsfond) och bolagsskatt
+  - [x] Avstämning och checklista per år
+  - [ ] Årsredovisning enligt K2
+  - [ ] Enskild firma: räntefördelning, expansionsfond och egna pensionspremier (NE R30–R31, R36–R39)
+  - [ ] Enskild firma: lista över periodiseringsfonder per år, med påminnelse om återföring
+  - [ ] Aktiebolag: aktieförsäljning och utdelning (INK2S 4.5b, 4.7, 4.8), skattemässig avskrivning på byggnader (4.9),
+        överavskrivningar och bilagorna N3B och N12 (bokslutet varnar för det mesta av det här men räknar inte på det)
+  - [ ] Skattereglernas gräns för avskrivning på inventarier (30- och 20-procentsregeln), med varning när bokföringen
+        drar av mer. En försäljning med stor förlust kan i dag hamna över gränsen utan varning
+  - [ ] Avskrivning med så mycket som skattereglerna tillåter: överavskrivningar 2153/8853 (aktiebolag) och gemensam
+        avskrivning för alla inventarier (enskild firma)
+  - [ ] Anläggningsregister: immateriella tillgångar (1090/1099/7810) och ombyggnad av hyrd lokal (1120/1129/7840)
+        med egna konton för vinst och förlust, nedskrivningar, och ändrad livslängd efter bokförd avskrivning
+  - [ ] Periodiseringar: balanskonto efter typ av kostnad (1710, 1720, 1730, 1740, 2960), 7290 för tjänstemäns
+        semesterlöneskuld och förslag från datum i fakturor
+  - [ ] Omräkning av valutakonton, kundfordringar och leverantörsskulder till balansdagens kurs
+  - [ ] Regler enligt K3, och kontoplanen i BAS 2026 (datorer på 1224 och bilar på 1226)
 
 - [ ] **Skattedeklarationer**
+  - [x] Underlag till INK2, INK2R och INK2S (aktiebolag) och NE (enskild firma)
+  - [x] Export till Skatteverket som SRU-filer (Filöverföring)
   - Förenklad eller fullständig deklaration
   - K-rapporter
-  - Export till Skatteverket
 
 ### 4.4 Analyser & BI
 - [ ] **Avancerad analys**
@@ -335,7 +352,7 @@
 - ~~Multi-company~~ ✅ (implementerat)
 - Lön & personal (basic)
 - Budgetering
-- Årsbokslut
+- ~~Årsbokslut~~ ✅ (implementerat)
 
 ---
 
@@ -437,6 +454,6 @@
 
 ---
 
-**Senast uppdaterad:** 2026-11-17
-**Version:** 1.3.5
+**Senast uppdaterad:** 2026-12-20
+**Version:** 1.4.0
 **Status:** Funktionell MVP - lämplig för testning och utveckling, ej för produktionsdrift ännu

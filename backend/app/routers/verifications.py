@@ -43,6 +43,24 @@ async def create_verification(
     # Verify user has access to this company
     await verify_company_access(verification.company_id, current_user, db)
 
+    fiscal_year = (
+        db.query(FiscalYear)
+        .filter(FiscalYear.id == verification.fiscal_year_id, FiscalYear.company_id == verification.company_id)
+        .first()
+    )
+    if fiscal_year is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Räkenskapsåret finns inte")
+    if fiscal_year.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Räkenskapsåret {fiscal_year.label} är stängt. Rättelser bokförs i ett öppet år.",
+        )
+    if not (fiscal_year.start_date <= verification.transaction_date <= fiscal_year.end_date):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Datumet {verification.transaction_date} ligger utanför räkenskapsåret {fiscal_year.label}",
+        )
+
     # Period lock and sequential numbering within the fiscal year
     ledger_service.assert_period_open(db, verification.company_id, verification.transaction_date)
     next_number = get_next_verification_number(
@@ -68,6 +86,11 @@ async def create_verification(
         account = db.query(Account).filter(Account.id == line.account_id).first()
         if not account:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Account {line.account_id} not found")
+        if account.company_id != verification.company_id or account.fiscal_year_id != fiscal_year.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Konto {account.account_number} hör inte till räkenskapsåret {fiscal_year.label}",
+            )
 
         # Create transaction line
         db_line = TransactionLine(

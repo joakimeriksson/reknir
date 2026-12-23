@@ -30,6 +30,14 @@ def create_account(
             detail=f"You don't have access to company {account.company_id}",
         )
 
+    fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == account.fiscal_year_id).first()
+    if fiscal_year is None or fiscal_year.company_id != account.company_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Räkenskapsåret finns inte")
+    if fiscal_year.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=f"Räkenskapsåret {fiscal_year.label} är stängt"
+        )
+
     # Check if account number already exists for this fiscal year
     existing = (
         db.query(Account)
@@ -164,6 +172,12 @@ def update_account(
             detail="You don't have access to this account",
         )
 
+    if account.fiscal_year is not None and account.fiscal_year.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Räkenskapsåret {account.fiscal_year.label} är stängt",
+        )
+
     # Update fields
     update_data = account_update.model_dump(exclude_unset=True)
     for field, value in update_data.items():
@@ -203,6 +217,12 @@ def delete_account(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You don't have access to this account",
+        )
+
+    if account.fiscal_year is not None and account.fiscal_year.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Räkenskapsåret {account.fiscal_year.label} är stängt",
         )
 
     # Check if account has any transaction lines (MOST RESTRICTIVE - check first)

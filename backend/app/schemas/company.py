@@ -2,7 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.company import AccountingBasis, PaymentType, VATReportingPeriod
+from app.models.company import AccountingBasis, CompanyForm, PaymentType, VATReportingPeriod
 
 
 class CompanyBase(BaseModel):
@@ -15,6 +15,7 @@ class CompanyBase(BaseModel):
     city: str | None = None
     phone: str | None = None
     email: str | None = None
+    company_form: CompanyForm | None = None
     fiscal_year_start: date
     fiscal_year_end: date
     accounting_basis: AccountingBasis = AccountingBasis.ACCRUAL
@@ -45,6 +46,7 @@ class CompanyUpdate(BaseModel):
     city: str | None = None
     phone: str | None = None
     email: str | None = None
+    company_form: CompanyForm | None = None
     fiscal_year_start: date | None = None
     fiscal_year_end: date | None = None
     accounting_basis: AccountingBasis | None = None

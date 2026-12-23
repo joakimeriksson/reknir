@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react'
 import { companyApi } from '@/services/api'
+import { useAuth } from '@/contexts/AuthContext'
 import type { Company } from '@/types'
 
 interface CompanyContextType {
@@ -40,9 +41,18 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Load the list when someone logs in, and clear it when they log out. A list fetched before login (for
+  // example with an expired token) would otherwise stay empty until the page is reloaded.
+  const { user } = useAuth()
+  const userId = user?.id ?? null
   useEffect(() => {
+    if (userId === null) {
+      setCompanies([])
+      setSelectedCompany(null)
+      return
+    }
     loadCompanies()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userId, loadCompanies])
 
   return (
     <CompanyContext.Provider

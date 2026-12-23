@@ -1,6 +1,7 @@
 # Bookkeeping rules (Bokföringslagen) in Reknir
 
-What Reknir enforces, where, and how to work with it. Added October 2026.
+What Reknir enforces, where, and how to work with it. Added October 2026; the
+year-end closing (section 8) was added in December 2026.
 
 ## 1. Posted verifications are immutable
 
@@ -32,6 +33,13 @@ check `ledger_service.assert_period_open` and answer 403. Locking also sets
 `locked=true` on the verifications up to that date. A lock only moves forward;
 every lock is kept as history. In the UI: **Rapporter → Momsrapport → Lås
 perioden** (pre-filled with the period's last day) and **Företagsinställningar → Räkenskapsår**.
+
+There is one exception: the year-end closing. Its entries are dated the last day of
+a fiscal year, and their reversals the first day of the next. They pass a lock on
+those two days only (`assert_period_open(..., year_end=True)`). The lock protects
+declared VAT, and these entries never touch VAT. The cash method's unpaid invoices
+do touch VAT, so they get no exception: they must be booked before the last VAT
+period of the year is declared.
 
 ## 4. Gaps in a series are detected and explained
 
@@ -72,15 +80,71 @@ Both under **Rapporter**.
 
     GET /api/companies/{id}/deadlines
 
-Computed from the company's VAT period and fiscal years, nothing is downloaded:
-VAT declarations (12th of the second month after the period, 17 August for the
-June period, moved past weekends, public holidays and the eves Skatteverket
-treats as holidays), and for an AB the INK2 return, the årsredovisning to
-Bolagsverket (7 months after year end) and the årsstämma (6 months). Shown on
-the dashboard with days left; a deadline turns green once its period is locked.
+Computed from the company's VAT period, company form and fiscal years. Nothing
+is downloaded.
+
+- VAT declarations: the 12th of the second month after the period, 17 August
+  for the June period, moved past weekends, public holidays and the eves
+  Skatteverket treats as holidays.
+- Aktiebolag: the INK2 return, the årsredovisning to Bolagsverket (7 months
+  after year end) and the årsstämma (6 months).
+- Enskild firma: Inkomstdeklaration 1 with the NE appendix (2 May).
+
+A company without a chosen form is judged from its organisation number. The
+dashboard shows each deadline with the days left. A VAT deadline turns green
+once its period is locked. An annual deadline turns green once the year-end
+closing marks it done: the return or the annual report as filed, the meeting
+by its booked vinstdisposition.
+
+## 8. Year-end closing (bokslut)
+
+    GET  /api/fiscal-years/{id}/closing
+    POST /api/fiscal-years/{id}/closing/complete   {"confirm": true}
+    POST /api/fiscal-years/{id}/closing/reopen     {"reason": "..."}   (admin)
+    POST /api/fiscal-years/{id}/mark-closed        {"note": "..."}
+
+A guide under **Bokslut** for aktiebolag and enskild firma. The steps and the
+entries are described in `docs/CLAUDE.md`, section 15. What it enforces:
+
+- **Nothing is booked until the closing is completed.** Completing it is one
+  transaction, and if any part fails nothing is kept. It books the closing
+  verifications, dated the last day of the year in their own series (normally
+  B). It closes the year (`is_closed`), locks every verification in it and
+  locks the period through the last day. It creates the next year if needed,
+  sets its opening balances from this year's closing balances and books the
+  first day's entries. It ends by checking that next year's IB equals this
+  year's UB.
+- **Completing is refused** while a blocking check fails, while a warning is not
+  acknowledged with a note, or while the checklist has open items. The blocking
+  checks are: the year has not ended, the company form is missing, a sole
+  trader's year is not the calendar year, the previous year is open, an IB
+  differs from the previous UB, there are unexplained gaps or unbalanced
+  verifications, the result is already booked by hand, a bank or cash balance is
+  not reconciled with its statement, the cash method's unpaid invoices are not
+  booked, or the next year is closed.
+- **A closed year is read-only.** New verifications, account changes and SIE4
+  import are refused. Once the closing manages a year, `PATCH
+  /api/fiscal-years/{id}` cannot change `is_closed`; the year is opened and
+  closed under Bokslut. A year closed by a completed closing cannot be deleted.
+- **Reopening** needs an admin and a reason. Every closing verification, in
+  both years, is undone with a reversal (section 1), the closing's period lock
+  is removed and next year's opening balances follow. Reopening is refused once
+  the tax return or the annual report is marked as filed, once the
+  vinstdisposition is booked, or while the next year is closed. After that, a
+  mistake is corrected in the next year's books or with a correction to
+  Skatteverket. Only an admin can remove the mark that a return or report was filed.
+- A year whose bokslut was made in another program (an imported year) is marked
+  as closed with `mark-closed`. An admin opens it again with `closing/reopen`.
+- Every step is logged in `year_end_closing_events`: started, completed,
+  reopened with its reason, closed elsewhere, filed, cash method entries and
+  vinstdisposition. Changes are also in the audit log. The closings, with their
+  adjustments, reconciliations, checklist and events, and the fixed asset
+  register are part of the portable archive.
 
 ## Still by convention, not enforced
 
 - 7-year retention of attachments (deletion is possible for unlinked files).
-- Closing a fiscal year (`is_closed`) is a flag set by import or manually; there
-  is no year-end workflow yet.
+- Filing: Reknir writes the SRU files for the tax return but does not submit
+  them. A return or annual report counts as filed when the user marks it so.
+- The årsredovisning (K2) is made outside Reknir for now. Rapporter has the
+  balance sheet and income statement it is based on.

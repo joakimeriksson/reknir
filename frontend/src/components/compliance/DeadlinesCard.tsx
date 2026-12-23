@@ -4,12 +4,13 @@ import type { Deadline } from '@/types'
 const KIND_LABEL: Record<Deadline['kind'], string> = {
   vat: 'Moms',
   ink2: 'Skatt',
+  ne: 'Skatt',
   annual_report: 'Bolagsverket',
   annual_meeting: 'Stämma',
 }
 
 function tone(d: Deadline): string {
-  if (d.status === 'locked') return 'text-green-700 bg-green-50 border-green-200'
+  if (d.status === 'locked' || d.status === 'done') return 'text-green-700 bg-green-50 border-green-200'
   if (d.status === 'past') return 'text-red-700 bg-red-50 border-red-200'
   if (d.days_left <= 14) return 'text-amber-800 bg-amber-50 border-amber-200'
   return 'text-gray-700 bg-gray-50 border-gray-200'
@@ -17,6 +18,7 @@ function tone(d: Deadline): string {
 
 function label(d: Deadline): string {
   if (d.status === 'locked') return 'period låst'
+  if (d.status === 'done') return 'klar'
   if (d.status === 'past') return `${-d.days_left} dagar sen`
   if (d.days_left === 0) return 'idag'
   return `om ${d.days_left} dagar`

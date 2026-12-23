@@ -243,6 +243,18 @@
       "description": "Bank fees"
     },
     {
+      "account_number": 6982,
+      "name": "Föreningsavgifter, ej avdragsgilla",
+      "account_type": "cost_other",
+      "description": "Membership fees, not deductible"
+    },
+    {
+      "account_number": 6992,
+      "name": "Övriga externa kostnader, ej avdragsgilla",
+      "account_type": "cost_other",
+      "description": "Other external costs, not deductible"
+    },
+    {
       "account_number": 7010,
       "name": "Löner till kollektivanställda",
       "account_type": "cost_personnel",
@@ -273,10 +285,22 @@
       "description": "Interest income, bank accounts"
     },
     {
+      "account_number": 8314,
+      "name": "Skattefria ränteintäkter",
+      "account_type": "revenue",
+      "description": "Tax-free interest income, such as on the tax account"
+    },
+    {
       "account_number": 8400,
       "name": "Räntekostnader, checkkredit",
       "account_type": "cost_misc",
       "description": "Interest expenses, overdraft"
+    },
+    {
+      "account_number": 8423,
+      "name": "Räntekostnader för skatter och avgifter",
+      "account_type": "cost_misc",
+      "description": "Interest on taxes and charges, not deductible"
     }
   ]
 }

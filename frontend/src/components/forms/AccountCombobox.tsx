@@ -7,12 +7,16 @@ export default function AccountCombobox({
   onChange,
   disabled,
   placeholder = 'Välj konto...',
+  id,
+  className = 'w-full px-2 py-1 border border-gray-300 rounded text-sm',
 }: {
   accounts: Account[]
   value: number
   onChange: (accountId: number) => void
   disabled?: boolean
   placeholder?: string
+  id?: string
+  className?: string
 }) {
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -46,9 +50,9 @@ export default function AccountCombobox({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
-  const openDropdown = () => {
+  const openDropdown = (initialQuery = '') => {
     setIsOpen(true)
-    setQuery('')
+    setQuery(initialQuery)
     if (inputRef.current) {
       const rect = inputRef.current.getBoundingClientRect()
       setDropdownStyle({
@@ -105,6 +109,8 @@ export default function AccountCombobox({
         }
         break
       case 'Escape':
+        // close only the list, not a dialog the combobox sits in
+        e.stopPropagation()
         setIsOpen(false)
         setQuery('')
         break
@@ -122,16 +128,21 @@ export default function AccountCombobox({
     <div ref={containerRef} className="relative">
       <input
         ref={inputRef}
+        id={id}
         type="text"
         value={isOpen ? query : (selectedAccount ? `${selectedAccount.account_number} - ${selectedAccount.name}` : '')}
         onChange={(e) => {
-          setQuery(e.target.value)
+          // opening the list must keep what was just typed
+          if (isOpen) setQuery(e.target.value)
+          else openDropdown(e.target.value)
+        }}
+        onFocus={() => openDropdown()}
+        onClick={() => {
           if (!isOpen) openDropdown()
         }}
-        onFocus={openDropdown}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+        className={className}
         disabled={disabled}
         autoComplete="off"
       />

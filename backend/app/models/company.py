@@ -22,6 +22,16 @@ class VATReportingPeriod(str, enum.Enum):
     YEARLY = "yearly"  # Årlig (omsättning < 1M SEK/år)
 
 
+class CompanyForm(str, enum.Enum):
+    """Legal form (bolagsform). Decides how a year is closed and which tax return is made.
+
+    See ``app/services/company_forms.py`` for what each form means for the books.
+    """
+
+    LIMITED_COMPANY = "limited_company"  # Aktiebolag (AB)
+    SOLE_TRADER = "sole_trader"  # Enskild näringsidkare (enskild firma)
+
+
 class PaymentType(str, enum.Enum):
     """Payment type for invoices"""
 
@@ -45,6 +55,13 @@ class Company(Base):
     city = Column(String, nullable=True)
     phone = Column(String(20), nullable=True)
     email = Column(String, nullable=True)
+
+    # Legal form (bolagsform). Stored as a plain string so more forms can be added
+    # without changing a database type. Empty for companies that have not chosen yet.
+    company_form = Column(
+        SQLEnum(CompanyForm, native_enum=False, length=30, values_callable=lambda x: [e.value for e in x]),
+        nullable=True,
+    )
 
     # Fiscal year
     fiscal_year_start = Column(Date, nullable=False)  # Räkenskapsår start

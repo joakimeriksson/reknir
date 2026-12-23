@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo } from 'react'
-import { companyApi, sie4Api, accountApi, fiscalYearApi, postingTemplateApi, backupApi, attachmentApi } from '@/services/api'
-import type { Account, FiscalYear, PostingTemplate, PostingTemplateLine, Attachment } from '@/types'
+import { useNavigate } from 'react-router-dom'
+import { companyApi, sie4Api, accountApi, fiscalYearApi, postingTemplateApi, backupApi, attachmentApi, yearEndApi } from '@/services/api'
+import type { Account, FiscalYear, PostingTemplate, PostingTemplateLine, Attachment, YearClosingStatus } from '@/types'
 import { VATReportingPeriod, PaymentType, AttachmentRole } from '@/types'
 import { Plus, Trash2, GripVertical, Building2, Edit2, Save, X, Calendar, Upload, Image, Download, Loader2, CreditCard, Paperclip } from 'lucide-react'
 import SIE4ImportModal from '@/components/SIE4ImportModal'
 import PeriodLockPanel from '@/components/compliance/PeriodLockPanel'
 import AuditHistory from '@/components/compliance/AuditHistory'
 import CompanyFormFields, { emptyCompanyForm, formatCompanyError } from '@/components/settings/CompanyFormFields'
+import { companyFormLabel } from '@/utils/companyForm'
 import SettingsTabs from '@/components/settings/SettingsTabs'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
@@ -14,6 +16,7 @@ import { ModalType } from '@/contexts/LayoutSettingsContext'
 import { useAttachmentPreviewController } from '@/hooks/useAttachmentPreviewController'
 import FiscalYearSelector from '@/components/FiscalYearSelector'
 import { useToast } from '@/contexts/ToastContext'
+import { getErrorMessage } from '@/utils/errors'
 
 type CompanyTab = 'company' | 'fiscal' | 'templates' | 'import' | 'attachments' | 'history'
 
@@ -29,7 +32,9 @@ const COMPANY_TABS: { id: CompanyTab; label: string }[] = [
 export default function SettingsPage() {
   const { selectedCompany, setSelectedCompany, loadCompanies } = useCompany()
   const { showToast } = useToast()
-  const { selectedFiscalYear } = useFiscalYear()
+  const { selectedFiscalYear, setSelectedFiscalYear } = useFiscalYear()
+  const navigate = useNavigate()
+  const [closingStatuses, setClosingStatuses] = useState<Record<number, YearClosingStatus>>({})
   const [allAccounts, setAllAccounts] = useState<Account[]>([])
   const [fiscalYears, setFiscalYears] = useState<FiscalYear[]>([])
   const [accountCountsByFiscalYear, setAccountCountsByFiscalYear] = useState<Record<number, number>>({})
@@ -139,6 +144,10 @@ export default function SettingsPage() {
         })
       )
       setAccountCountsByFiscalYear(accountCounts)
+
+      // Year-end closing status per fiscal year
+      const statuses = await yearEndApi.statuses(selectedCompany.id).catch(() => ({ data: [] as YearClosingStatus[] }))
+      setClosingStatuses(Object.fromEntries(statuses.data.map((st) => [st.fiscal_year_id, st])))
 
       // If we have a selected fiscal year, load accounts
       if (selectedFiscalYear) {
@@ -316,6 +325,7 @@ export default function SettingsPage() {
       city: selectedCompany.city || '',
       phone: selectedCompany.phone || '',
       email: selectedCompany.email || '',
+      company_form: selectedCompany.company_form ?? null,
       fiscal_year_start: selectedCompany.fiscal_year_start,
       fiscal_year_end: selectedCompany.fiscal_year_end,
       vat_number: selectedCompany.vat_number || '',
@@ -514,6 +524,55 @@ export default function SettingsPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const openClosing = (fy: FiscalYear) => {
+    setSelectedFiscalYear(fy)
+    navigate('/year-end')
+  }
+
+  const handleMarkClosed = async (fy: FiscalYear) => {
+    if (
+      !confirm(
+        `Markera ${fy.label} som stängt? Gör det bara om bokslutet för året är gjort i ett annat program. ` +
+          'Då kan nästa års bokslut göras i Reknir.'
+      )
+    ) {
+      return
+    }
+    try {
+      setLoading(true)
+      await yearEndApi.markClosed(fy.id, 'Bokslut gjort i annat program')
+      showToast(`${fy.label} är markerat som stängt`, 'success')
+      await loadData()
+    } catch (error) {
+      showToast(getErrorMessage(error, 'Kunde inte markera året som stängt'), 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const closingInfo = (fy: FiscalYear) => {
+    const st = closingStatuses[fy.id]
+    const ended = new Date(`${fy.end_date}T23:59:59`) < new Date()
+    if (st?.status === 'in_progress') {
+      return { chip: `Bokslut pågår, steg ${st.current_step} av 5`, tone: 'bg-sky-100 text-sky-800', action: 'Fortsätt bokslut', note: '' }
+    }
+    if (st?.status === 'completed') {
+      return {
+        chip: st.completed_at ? `Bokslut klart ${st.completed_at.slice(0, 10)}` : 'Bokslut klart',
+        tone: 'bg-green-100 text-green-800',
+        action: 'Visa bokslut',
+        note: st.declaration_filed_on ? 'Deklaration inlämnad' : '',
+      }
+    }
+    if (st?.status === 'closed_elsewhere' || (fy.is_closed && !st)) {
+      return { chip: 'Stängt i annat program', tone: 'bg-gray-100 text-gray-700', action: '', note: '' }
+    }
+    if (!ended) {
+      return { chip: '', tone: '', action: '', note: `Bokslut kan göras efter ${fy.end_date}` }
+    }
+    return { chip: '', tone: '', action: 'Gör bokslut', note: 'Bokslut kan göras nu' }
   }
 
   const handleYearChange = (year: number) => {
@@ -785,6 +844,19 @@ export default function SettingsPage() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Organisationsnummer</label>
                   <p className="text-gray-900">{selectedCompany.org_number}</p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Bolagsform</label>
+                  {selectedCompany.company_form ? (
+                    <p className="text-gray-900">{companyFormLabel(selectedCompany.company_form)}</p>
+                  ) : (
+                    <p className="flex items-center gap-2 text-gray-900">
+                      Ej vald
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                        Behövs för bokslutet
+                      </span>
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Momsregistrerad</label>
@@ -1475,15 +1547,36 @@ export default function SettingsPage() {
                         Stängt
                       </span>
                     )}
+                    {closingInfo(fy).chip && (
+                      <span className={`px-2 py-0.5 text-xs font-medium rounded ${closingInfo(fy).tone}`}>
+                        {closingInfo(fy).chip}
+                      </span>
+                    )}
+                    {closingInfo(fy).note === 'Deklaration inlämnad' && (
+                      <span className="px-2 py-0.5 text-xs font-medium bg-green-100 text-green-800 rounded">
+                        Deklaration inlämnad
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 text-xs font-medium bg-gray-50 text-gray-600 rounded">
                       {accountCountsByFiscalYear[fy.id] || 0} konton
                     </span>
                   </div>
                   <div className="text-sm text-gray-600 mt-1">
                     {fy.start_date} till {fy.end_date}
+                    {closingInfo(fy).note && closingInfo(fy).note !== 'Deklaration inlämnad' && ` · ${closingInfo(fy).note}`}
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2 justify-end">
+                  {closingInfo(fy).action && (
+                    <button onClick={() => openClosing(fy)} disabled={loading} className="btn btn-primary text-sm">
+                      {closingInfo(fy).action}
+                    </button>
+                  )}
+                  {!fy.is_closed && closingInfo(fy).action === 'Gör bokslut' && (
+                    <button onClick={() => handleMarkClosed(fy)} disabled={loading} className="btn btn-secondary text-sm">
+                      Markera som stängt
+                    </button>
+                  )}
                   <button
                     onClick={() => handleAssignVerifications(fy.id, fy.label)}
                     disabled={loading}
@@ -1508,6 +1601,10 @@ export default function SettingsPage() {
           <p className="text-sm text-blue-800">
             <strong>Tips:</strong> Skapa räkenskapsår för varje år du har bokfört. Använd "Tilldela verifikationer" för att
             automatiskt koppla verifikationer till rätt år baserat på transaktionsdatum.
+          </p>
+          <p className="text-sm text-blue-800 mt-2">
+            Har du gjort bokslutet för ett år i ett annat program? Använd <strong>Markera som stängt</strong> på det året,
+            så kan nästa års bokslut göras i Reknir.
           </p>
         </div>
       </div>

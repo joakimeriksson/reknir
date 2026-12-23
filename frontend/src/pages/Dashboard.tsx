@@ -10,6 +10,7 @@ import FiscalYearSelector from '../components/FiscalYearSelector'
 import { useToast } from '@/contexts/ToastContext'
 import GapsPanel from '@/components/compliance/GapsPanel'
 import DeadlinesCard from '@/components/compliance/DeadlinesCard'
+import YearEndPrompt from '@/components/year-end/YearEndPrompt'
 import type { VerificationGap, Deadline } from '@/types'
 
 interface MonthVerification {
@@ -202,6 +203,8 @@ export default function Dashboard() {
         </div>
         <FiscalYearSelector />
       </div>
+
+      <YearEndPrompt companyId={selectedCompany.id} />
 
       {/* Current Month KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
