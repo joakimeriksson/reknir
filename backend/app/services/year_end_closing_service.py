@@ -198,6 +198,27 @@ def add_event(
     db.flush()
 
 
+def lock_for_booking(db: Session, closing: YearEndClosing) -> None:
+    """Wait for another request booking the same closing, and see what it did. Without
+    this, two at once would both find the closing open and book everything twice."""
+    db.refresh(closing, with_for_update=True)
+
+
+def assert_not_closing_entry(db: Session, verification: Verification) -> None:
+    """A closing entry is undone by reopening the year. Reversed on its own, the reversal
+    would land in the next year and leave the closed year half undone."""
+    closing = (
+        db.query(YearEndClosing)
+        .filter(
+            YearEndClosing.fiscal_year_id == verification.fiscal_year_id,
+            YearEndClosing.status == ClosingStatus.COMPLETED,
+        )
+        .first()
+    )
+    if closing is not None and verification.id in closing.get_list("verification_ids"):
+        raise ClosingError("Verifikationen hör till bokslutet. Öppna året igen under Bokslut för att ändra den.")
+
+
 def assert_editable(closing: YearEndClosing) -> None:
     if closing.status != ClosingStatus.IN_PROGRESS:
         raise ClosingError("Bokslutet är slutfört. Öppna året igen för att ändra det.")
@@ -1458,6 +1479,7 @@ def book_cutoff(
     from app.models.default_account import DefaultAccountType
     from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
 
+    lock_for_booking(db, closing)
     assert_editable(closing)
     candidates = cutoff_candidates(db, company, fiscal_year)
     if not candidates:
@@ -1658,20 +1680,26 @@ def _drafts(db: Session, company_id: int, fiscal_year: FiscalYear) -> int:
     return count
 
 
-def _unbalanced(db: Session, company_id: int, fiscal_year_id: int) -> list[str]:
+def _unbalanced(db: Session, company_id: int, fiscal_year_id: int) -> list[tuple[str, Decimal]]:
+    """Verifications where debit and credit differ, with the difference."""
     from sqlalchemy import func
 
     from app.models.verification import TransactionLine
 
     rows = (
-        db.query(Verification.series, Verification.verification_number)
+        db.query(
+            Verification.series,
+            Verification.verification_number,
+            func.sum(TransactionLine.debit) - func.sum(TransactionLine.credit),
+        )
         .join(TransactionLine, TransactionLine.verification_id == Verification.id)
         .filter(Verification.company_id == company_id, Verification.fiscal_year_id == fiscal_year_id)
         .group_by(Verification.id, Verification.series, Verification.verification_number)
         .having(func.sum(TransactionLine.debit) != func.sum(TransactionLine.credit))
         .all()
     )
-    return [f"{s}{n}" for s, n in rows]
+    found = [(f"{s}{n}", _kr_ore(_d(difference))) for s, n, difference in rows]
+    return [(label, difference) for label, difference in found if difference]
 
 
 def _series_summary(db: Session, company_id: int, fiscal_year_id: int) -> tuple[str, int]:
@@ -1802,13 +1830,15 @@ def run_checks(
                 for d in differences[:3]
             )
             more = f" och {len(differences) - 3} till" if len(differences) > 3 else ""
+            problem = fiscal_year_service.carry_problem(db, previous)
             add(
                 Check(
                     "opening_balances",
                     "blocking",
                     "Ingående balanser stämmer inte med föregående års utgående",
-                    f"{listed}{more}. Ingående balans ska vara samma som föregående års utgående balans.",
-                    {"type": "carry_opening_balances", "label": "Uppdatera ingående balanser"},
+                    f"{listed}{more}. "
+                    + (problem or "Ingående balans ska vara samma som föregående års utgående balans."),
+                    None if problem else {"type": "carry_opening_balances", "label": "Uppdatera ingående balanser"},
                 )
             )
         else:
@@ -1839,13 +1869,27 @@ def run_checks(
         series_text, count = _series_summary(db, company.id, fiscal_year.id)
         add(Check("gaps", "ok", "Obruten nummerserie", f"Verifikationer {series_text}, inga luckor."))
     unbalanced = _unbalanced(db, company.id, fiscal_year.id)
-    if unbalanced:
+    labels = ", ".join(label for label, _ in unbalanced[:5])
+    if unbalanced and all(abs(difference) < 1 for _, difference in unbalanced):
+        # Invoices booked by earlier versions could be some öre off, and a posted
+        # verification cannot be changed
+        add(
+            Check(
+                "unbalanced",
+                "warning",
+                "Öresdifferenser i verifikationer",
+                f"Debet och kredit skiljer sig med mindre än en krona i {labels}. Det kommer från avrundning av "
+                "fakturarader. Kvittera om du har kontrollerat dem.",
+                {"type": "link", "label": "Visa verifikationer", "to": "/verifications"},
+            )
+        )
+    elif unbalanced:
         add(
             Check(
                 "unbalanced",
                 "blocking",
                 "Verifikationer som inte balanserar",
-                f"Debet och kredit skiljer sig i {', '.join(unbalanced[:5])}. Rätta dem med en ändringsverifikation.",
+                f"Debet och kredit skiljer sig i {labels}. Rätta dem med en ändringsverifikation.",
                 {"type": "link", "label": "Visa verifikationer", "to": "/verifications"},
             )
         )
@@ -2256,6 +2300,7 @@ def complete(
     today: date | None = None,
 ) -> dict:
     """Book the closing, close and lock the year, and open the next one."""
+    lock_for_booking(db, closing)
     assert_editable(closing)
     checks = run_checks(db, company, fiscal_year, closing, today)
     blocking = [c for c in checks if c.severity == "blocking"]
@@ -2363,6 +2408,7 @@ def reopen(
 
     if not reason or not reason.strip():
         raise ClosingError("Skriv varför året öppnas igen")
+    lock_for_booking(db, closing)
     next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
     if (
         closing.status in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
@@ -2443,6 +2489,7 @@ def book_appropriation(
     profile = company_forms.get_profile(company)
     if profile is None or not profile.has_profit_appropriation:
         raise ClosingError("Vinstdisposition görs bara i aktiebolag")
+    lock_for_booking(db, closing)
     if closing.status != ClosingStatus.COMPLETED:
         raise ClosingError("Slutför bokslutet först")
     if closing.appropriation_verification_id:

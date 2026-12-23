@@ -461,9 +461,10 @@ def test_previous_year_must_be_closed_or_marked(client, auth_headers, admin_auth
     assert r.json()["status"] == "closed_elsewhere"
     checks = client.get(_url(fy, "/checks"), headers=auth_headers).json()
     assert next(c for c in checks["checks"] if c["code"] == "previous_year")["severity"] == "ok"
-    # 2024 has no accounts, so the opening balances of 2025 do not match an empty year
+    # 2024 has no accounts, so the opening balances of 2025 do not match an empty year. They
+    # are not offered to be updated from it: that would set every one of them to zero
     ib = next(c for c in checks["checks"] if c["code"] == "opening_balances")
-    assert ib["severity"] == "blocking" and ib["action"]["type"] == "carry_opening_balances"
+    assert ib["severity"] == "blocking" and ib["action"] is None and "inga konton" in ib["detail"]
 
     # once the closing manages a year, its closed flag changes only through the closing
     r = client.patch(f"/api/fiscal-years/{previous.id}", json={"is_closed": False}, headers=auth_headers)

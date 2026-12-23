@@ -15,6 +15,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, SupplierInvoice
 from app.models.user import User
 from app.models.verification import TransactionLine, Verification
+from app.models.year_end_closing import YearEndClosing
 from app.schemas.attachment import AttachmentLinkCreate, EntityAttachmentItem
 from app.schemas.compliance import GapExplanationCreate, GapItem, ReversalCreate
 from app.schemas.verification import (
@@ -335,6 +336,15 @@ async def delete_verification(
     if verification.locked:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot delete locked verification")
 
+    # A closing keeps the ids of what it booked, also in the archive
+    if any(
+        verification_id in closing.get_list("all_verification_ids")
+        for closing in db.query(YearEndClosing).filter(YearEndClosing.company_id == verification.company_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Verifikationen hör till ett bokslut och kan inte raderas."
+        )
+
     # Reverse account balance changes
     for line in verification.transaction_lines:
         account = db.query(Account).filter(Account.id == line.account_id).first()
@@ -410,6 +420,7 @@ async def reverse_verification(
     await verify_company_access(verification.company_id, current_user, db)
     body = body or ReversalCreate()
     try:
+        year_end_closing_service.assert_not_closing_entry(db, verification)
         reversal = ledger_service.create_reversal(
             db, verification, current_user, description=body.description, transaction_date=body.transaction_date
         )

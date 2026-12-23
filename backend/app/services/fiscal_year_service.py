@@ -146,6 +146,23 @@ def carry_opening_balances(db: Session, previous: FiscalYear, fiscal_year: Fisca
     }
 
 
+def carry_problem(db: Session, previous: FiscalYear) -> str | None:
+    """Why the closing balances of ``previous`` cannot be used as opening balances."""
+    ub = closing_balances(db, previous)
+    if not ub:
+        return (
+            f"{previous.label} har inga konton, så de ingående balanserna skulle bli noll. "
+            f"Importera bokföringen för {previous.label}, eller ta bort det året."
+        )
+    total = sum((v for n, v in ub.items() if is_balance_account(n)), ZERO)
+    if previous.is_closed and abs(total) >= 1:  # less than that is öre from rounding
+        return (
+            f"Balansräkningen för {previous.label} går inte ihop ({total:.2f} kr). Oftast är årets resultat inte bokfört "
+            f"där (8999 mot 2099 eller 2019). Öppna {previous.label} och bokför det först."
+        )
+    return None
+
+
 # ---------------------------------------------------------------------------
 # chart of accounts
 # ---------------------------------------------------------------------------
@@ -211,12 +228,18 @@ def ensure_next_fiscal_year(db: Session, fiscal_year: FiscalYear) -> tuple[Fisca
 
     Returns (year, created).
     """
+    start = fiscal_year.end_date + timedelta(days=1)
     existing = next_fiscal_year(db, fiscal_year)
-    if existing is not None:
+    if existing is not None and existing.start_date == start:
+        # created before this year had a chart: the balances alone would leave it without result accounts
+        if db.query(Account.id).filter(Account.fiscal_year_id == existing.id).first() is None:
+            if db.query(Account.id).filter(Account.fiscal_year_id == fiscal_year.id).first() is not None:
+                copy_chart_of_accounts(db, existing, fiscal_year)
         return existing, False
 
-    start = fiscal_year.end_date + timedelta(days=1)
     end = _twelve_months_from(start)
+    if existing is not None:  # a later year exists, but not the one in between
+        end = min(end, existing.start_date - timedelta(days=1))
     label = str(start.year) if start.year == end.year else f"{start.year}/{end.year}"
     new_year = FiscalYear(
         company_id=fiscal_year.company_id,

@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,43 @@ def get_fiscal_year_for_date(db: Session, company_id: int, transaction_date: dat
         )
 
     return fiscal_year
+
+
+ORE = Decimal("0.01")
+
+
+def _account_in_year(db: Session, account_id: int, fiscal_year: FiscalYear) -> Account | None:
+    """The account a line points at, in the year of the verification.
+
+    Accounts are kept per fiscal year and an invoice line has the one of the
+    invoice's year. A payment the year after must use that year's account, or it
+    would change the balances of the old year.
+    """
+    from app.services import account_service
+
+    account = db.query(Account).filter(Account.id == account_id).first()
+    if account is None or account.fiscal_year_id == fiscal_year.id:
+        return account
+    return account_service.ensure_account(
+        db, fiscal_year.company_id, fiscal_year.id, account.account_number, name=account.name
+    )
+
+
+def _settle_rounding(db: Session, verification: Verification) -> None:
+    """Put the öre left by rounding each line on the largest revenue or cost line,
+    so that the verification balances."""
+    db.flush()
+    lines = db.query(TransactionLine).filter(TransactionLine.verification_id == verification.id).all()
+    difference = sum((Decimal(line.debit) - Decimal(line.credit) for line in lines), Decimal("0"))
+    result_lines = [line for line in lines if line.account.account_number >= 3000]
+    if not difference or abs(difference) >= 1 or not result_lines:
+        return
+    line = max(result_lines, key=lambda row: abs(Decimal(row.debit) - Decimal(row.credit)))
+    if line.credit:
+        line.credit = Decimal(line.credit) + difference
+    else:
+        line.debit = Decimal(line.debit) - difference
+    line.account.current_balance = Decimal(line.account.current_balance or 0) - difference
 
 
 def create_invoice_verification(db: Session, invoice: Invoice, description: str | None = None) -> Verification:
@@ -92,7 +129,7 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
     for line in invoice.invoice_lines:
         # Revenue account - use line's account or default based on VAT rate
         if line.account_id:
-            account = db.query(Account).filter(Account.id == line.account_id).first()
+            account = _account_in_year(db, line.account_id, fiscal_year)
         else:
             # Get default revenue account based on VAT rate
             account = default_account_service.get_revenue_account_for_vat_rate(
@@ -138,6 +175,7 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
             db.add(vat_line)
             vat_account.current_balance -= vat_amount
 
+    _settle_rounding(db, verification)
     db.commit()
     db.refresh(verification)
     return verification
@@ -220,11 +258,11 @@ def create_invoice_payment_verification(
         vat_by_rate: dict[float, Decimal] = {}
 
         for line in invoice.invoice_lines:
-            proportional_net = line.net_amount * payment_ratio
+            proportional_net = (line.net_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
 
             # Revenue account - use line's account or default based on VAT rate
             if line.account_id:
-                account = db.query(Account).filter(Account.id == line.account_id).first()
+                account = _account_in_year(db, line.account_id, fiscal_year)
             else:
                 account = default_account_service.get_revenue_account_for_vat_rate(
                     db, invoice.company_id, fiscal_year.id, line.vat_rate
@@ -245,7 +283,7 @@ def create_invoice_payment_verification(
             # Accumulate VAT by rate
             vat_rate = float(line.vat_rate)
             if vat_rate > 0:
-                proportional_vat = line.vat_amount * payment_ratio
+                proportional_vat = (line.vat_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
                 if vat_rate not in vat_by_rate:
                     vat_by_rate[vat_rate] = Decimal("0")
                 vat_by_rate[vat_rate] += proportional_vat
@@ -284,6 +322,7 @@ def create_invoice_payment_verification(
         db.add(credit_line)
         receivables_account.current_balance -= paid_amount
 
+    _settle_rounding(db, verification)
     db.commit()
     db.refresh(verification)
     return verification
@@ -327,7 +366,7 @@ def create_supplier_invoice_verification(
     for line in supplier_invoice.supplier_invoice_lines:
         # Expense account - use line's account or default
         if line.account_id:
-            account = db.query(Account).filter(Account.id == line.account_id).first()
+            account = _account_in_year(db, line.account_id, fiscal_year)
         else:
             # Get default expense account
             account = default_account_service.get_default_account(
@@ -390,6 +429,7 @@ def create_supplier_invoice_verification(
     db.add(credit_line)
     payables_account.current_balance -= supplier_invoice.total_amount
 
+    _settle_rounding(db, verification)
     db.commit()
     db.refresh(verification)
     return verification
@@ -443,13 +483,13 @@ def create_supplier_invoice_payment_verification(
         total_proportional_vat = Decimal("0")
 
         for line in supplier_invoice.supplier_invoice_lines:
-            proportional_net = line.net_amount * payment_ratio
-            proportional_vat = line.vat_amount * payment_ratio
+            proportional_net = (line.net_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
+            proportional_vat = (line.vat_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
             total_proportional_vat += proportional_vat
 
             # Expense account - use line's account or default
             if line.account_id:
-                account = db.query(Account).filter(Account.id == line.account_id).first()
+                account = _account_in_year(db, line.account_id, fiscal_year)
             else:
                 account = default_account_service.get_default_account(
                     db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT
@@ -529,6 +569,7 @@ def create_supplier_invoice_payment_verification(
     db.add(credit_line)
     bank_account.current_balance -= paid_amount
 
+    _settle_rounding(db, verification)
     db.commit()
     db.refresh(verification)
     return verification
