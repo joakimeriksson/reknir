@@ -3,7 +3,6 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.models.account import Account
 from app.models.expense import Expense
 from app.models.verification import TransactionLine, Verification
 from app.services import ledger_service
@@ -24,7 +23,7 @@ def create_expense_verification(
 
     # Fiscal year, period lock and next verification number
     from app.routers.verifications import get_next_verification_number
-    from app.services.invoice_service import get_fiscal_year_for_date
+    from app.services.invoice_service import _account_in_year, get_fiscal_year_for_date
 
     fiscal_year = get_fiscal_year_for_date(db, expense.company_id, expense.expense_date)
     ledger_service.assert_period_open(db, expense.company_id, expense.expense_date)
@@ -47,7 +46,8 @@ def create_expense_verification(
     if not expense.expense_account_id:
         raise ValueError("Expense account must be set to create verification")
 
-    expense_account = db.query(Account).filter(Account.id == expense.expense_account_id).first()
+    # the web page sends accounts of the year that is selected there
+    expense_account = _account_in_year(db, expense.expense_account_id, fiscal_year)
     if not expense_account:
         raise ValueError(f"Expense account {expense.expense_account_id} not found")
 
@@ -68,7 +68,7 @@ def create_expense_verification(
         if not expense.vat_account_id:
             raise ValueError("VAT account must be set when expense has VAT")
 
-        vat_account = db.query(Account).filter(Account.id == expense.vat_account_id).first()
+        vat_account = _account_in_year(db, expense.vat_account_id, fiscal_year)
         if not vat_account:
             raise ValueError(f"VAT account {expense.vat_account_id} not found")
 
@@ -83,7 +83,7 @@ def create_expense_verification(
         vat_account.current_balance += expense.vat_amount
 
     # Credit: Employee payable account (liability)
-    payable_account = db.query(Account).filter(Account.id == employee_payable_account_id).first()
+    payable_account = _account_in_year(db, employee_payable_account_id, fiscal_year)
     if not payable_account:
         raise ValueError(f"Employee payable account {employee_payable_account_id} not found")
 
@@ -117,7 +117,7 @@ def create_expense_payment_verification(
 
     # Fiscal year, period lock and next verification number
     from app.routers.verifications import get_next_verification_number
-    from app.services.invoice_service import get_fiscal_year_for_date
+    from app.services.invoice_service import _account_in_year, get_fiscal_year_for_date
 
     fiscal_year = get_fiscal_year_for_date(db, expense.company_id, paid_date)
     ledger_service.assert_period_open(db, expense.company_id, paid_date)
@@ -158,7 +158,8 @@ def create_expense_payment_verification(
     employee_payable_account_id = employee_payable_line.account_id
 
     # Debit: Employee payable account (reduces liability)
-    payable_account = db.query(Account).filter(Account.id == employee_payable_account_id).first()
+    # both accounts in the year of the payment, which may be the year after the expense
+    payable_account = _account_in_year(db, employee_payable_account_id, fiscal_year)
     if not payable_account:
         raise ValueError(f"Employee payable account {employee_payable_account_id} not found")
 
@@ -173,7 +174,7 @@ def create_expense_payment_verification(
     payable_account.current_balance += expense.amount  # Reduce liability
 
     # Credit: Bank account (reduces asset)
-    bank_account = db.query(Account).filter(Account.id == bank_account_id).first()
+    bank_account = _account_in_year(db, bank_account_id, fiscal_year)
     if not bank_account:
         raise ValueError(f"Bank account {bank_account_id} not found")
 

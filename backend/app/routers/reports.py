@@ -12,7 +12,7 @@ from app.models.company import Company, VATReportingPeriod
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.models.verification import TransactionLine, Verification
-from app.services import vat_report_service
+from app.services import fiscal_year_service, vat_report_service
 from app.services.report_pdf_service import (
     generate_balance_sheet_pdf,
     generate_general_ledger_pdf,
@@ -477,38 +477,31 @@ async def get_trial_balance(
     # Verify user has access to this company
     await verify_company_access(company_id, current_user, db)
 
-    # Get fiscal year date range
-    date_start, date_end = get_fiscal_year_dates(db, company_id, fiscal_year_id)
+    fiscal_year = (
+        db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id, FiscalYear.company_id == company_id).first()
+    )
+    if not fiscal_year:
+        raise HTTPException(status_code=404, detail=f"Fiscal year {fiscal_year_id} not found")
 
+    # Accounts are kept per fiscal year
     accounts = (
         db.query(Account)
-        .filter(Account.company_id == company_id, Account.active.is_(True))
+        .filter(Account.company_id == company_id, Account.fiscal_year_id == fiscal_year.id, Account.active.is_(True))
         .order_by(Account.account_number)
         .all()
     )
+
+    changes = fiscal_year_service.posted_totals(db, fiscal_year)
 
     trial_balance = []
     total_debit = Decimal("0")
     total_credit = Decimal("0")
 
     for account in accounts:
-        # Calculate opening balance (transactions before fiscal year start)
-        opening_balance_result = (
-            db.query(func.sum(TransactionLine.debit - TransactionLine.credit))
-            .join(Verification, TransactionLine.verification_id == Verification.id)
-            .filter(
-                TransactionLine.account_id == account.id,
-                Verification.company_id == company_id,
-                Verification.transaction_date < date_start,
-            )
-            .scalar()
-        )
-        opening_balance = float(opening_balance_result or Decimal(0))
+        opening_balance = float(account.opening_balance or 0)
+        change = float(changes.get(account.id, 0))
 
-        # Calculate change during fiscal year
-        change = calculate_account_balance_from_transactions(db, account.id, company_id, date_start, date_end)
-
-        closing_balance = opening_balance + change
+        closing_balance = round(opening_balance + change, 2)
 
         item = {
             "account_number": account.account_number,

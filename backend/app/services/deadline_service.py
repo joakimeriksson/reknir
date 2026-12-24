@@ -194,7 +194,7 @@ def annual_deadlines(
     """The year's tax return, annual report and annual meeting. A deadline is done
     once the year-end closing marks it: the return or the report as filed, the
     meeting by its booked appropriation."""
-    from app.models.year_end_closing import YearEndClosing
+    from app.models.year_end_closing import ClosingStatus, YearEndClosing
 
     today = today or date.today()
     form = company_forms.effective_form(company)
@@ -206,7 +206,13 @@ def annual_deadlines(
             or (kind == "annual_report" and closing.annual_report_filed_on is not None)
             or (kind == "annual_meeting" and closing.appropriation_verification_id is not None)
         )
-        status = "done" if done else ("past" if due < today else "open")
+        if done:
+            status = "done"
+        elif fiscal_year.is_closed and (closing is None or closing.status != ClosingStatus.COMPLETED):
+            # closed outside Reknir: the filings are followed up there, not here
+            status = "locked"
+        else:
+            status = "past" if due < today else "open"
         out.append(
             Deadline(
                 kind=kind,

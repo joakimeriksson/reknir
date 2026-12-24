@@ -175,8 +175,10 @@ export const yearEndApi = {
     api.delete(closingUrl(fiscalYearId, `/acknowledgements/${code}`)),
   cashCutoff: (fiscalYearId: number) =>
     api.get<{ candidates: CutoffCandidate[]; booked: PlanEntry[] }>(closingUrl(fiscalYearId, '/cash-method-cutoff')),
-  bookCashCutoff: (fiscalYearId: number) =>
-    api.post<{ booked: PlanEntry[] }>(closingUrl(fiscalYearId, '/cash-method-cutoff')),
+  bookCashCutoff: (fiscalYearId: number, afterDeclaration = false) =>
+    api.post<{ booked: PlanEntry[] }>(closingUrl(fiscalYearId, '/cash-method-cutoff'), {
+      after_declaration: afterDeclaration,
+    }),
   adjustments: (fiscalYearId: number) => api.get<ClosingAdjustments>(closingUrl(fiscalYearId, '/adjustments')),
   createAdjustment: (fiscalYearId: number, data: AdjustmentInput) =>
     api.post<ClosingAdjustments>(closingUrl(fiscalYearId, '/adjustments'), data),

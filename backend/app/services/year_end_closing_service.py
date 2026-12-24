@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 from app.models.account import Account
 from app.models.company import AccountingBasis, Company
 from app.models.fiscal_year import FiscalYear
+from app.models.fixed_asset import FixedAsset
 from app.models.user import User
 from app.models.verification import Verification
 from app.models.year_end_closing import (
@@ -198,6 +199,135 @@ def add_event(
     db.flush()
 
 
+def lock_for_booking(db: Session, closing: YearEndClosing) -> None:
+    """Wait for another request booking the same closing, and see what it did. Without
+    this, two at once would both find the closing open and book everything twice."""
+    db.refresh(closing, with_for_update=True)
+
+
+def _company_closings(db: Session, company_id: int) -> list[YearEndClosing]:
+    return db.query(YearEndClosing).filter(YearEndClosing.company_id == company_id).all()
+
+
+def _cutoff_closing(db: Session, verification: Verification) -> YearEndClosing | None:
+    for closing in _company_closings(db, verification.company_id):
+        if verification.id in closing.get_list("cutoff_verification_ids"):
+            return closing
+    return None
+
+
+def _cutoff_invoice(db: Session, verification_id: int):
+    """The invoice that a cash method cutoff entry booked."""
+    from app.models.invoice import Invoice, SupplierInvoice
+
+    for model in (Invoice, SupplierInvoice):
+        invoice = db.query(model).filter(model.invoice_verification_id == verification_id).first()
+        if invoice is not None:
+            return invoice
+    return None
+
+
+def _cutoff_corrections(db: Session, closing: YearEndClosing, verification: Verification) -> list[Verification]:
+    """The corrections of later payments, listed right after the invoice's own entry."""
+    ids = closing.get_list("cutoff_verification_ids")
+    found = []
+    for vid in ids[ids.index(verification.id) + 1 :]:
+        v = db.get(Verification, vid)
+        if v is None:
+            continue
+        if v.transaction_date <= closing.fiscal_year.end_date:
+            break  # the next invoice
+        found.append(v)
+    return found
+
+
+def _is_undone_elsewhere(db: Session, original: Verification) -> bool:
+    """True if reversing ``original`` also changed something outside the ledger: the asset
+    register, a vinstdisposition, or what a closing has booked."""
+    for closing in _company_closings(db, original.company_id):
+        if original.id in closing.get_list("all_verification_ids"):
+            return True
+        for event in closing.events:
+            if (
+                event.event == "appropriation_undone"
+                and json.loads(event.details or "{}").get("verification") == original.id
+            ):
+                return True
+    credits = {(line.account.account_number, _d(line.credit)) for line in original.transaction_lines if line.credit}
+    assets = db.query(FixedAsset).filter(FixedAsset.company_id == original.company_id)
+    return any((a.asset_account, _d(a.acquisition_cost)) in credits for a in assets)
+
+
+def check_reversal(db: Session, verification: Verification, when: date | None) -> date | None:
+    """Whether a verification may be reversed on its own, and on which date.
+
+    A closing entry is undone by reopening the year: reversed on its own, it would leave
+    the closing half undone. This also goes for its entries on the next year's first day.
+    """
+    for closing in _company_closings(db, verification.company_id):
+        if closing.status != ClosingStatus.COMPLETED:
+            continue
+        for name in ("verification_ids", "next_year_verification_ids", "cutoff_verification_ids"):
+            if verification.id in closing.get_list(name):
+                raise ClosingError(
+                    f"Verifikationen hör till bokslutet för {closing.fiscal_year.label}. Öppna året igen under Bokslut "
+                    "för att ändra den."
+                )
+    if verification.reverses_verification_id is not None:
+        original = db.get(Verification, verification.reverses_verification_id)
+        if (
+            original is not None
+            and original.fiscal_year_id == verification.fiscal_year_id
+            and _is_undone_elsewhere(db, original)
+        ):
+            raise ClosingError(
+                "Verifikationen är en rättelse som också ändrade anläggningsregistret eller bokslutet, så den kan inte "
+                "rättas i sin tur. Registrera försäljningen, vinstdispositionen eller bokslutsposten på nytt i stället."
+            )
+    closing = _cutoff_closing(db, verification)
+    if closing is None or verification.reversed_by_verification_id is not None:
+        return when
+    invoice = _cutoff_invoice(db, verification.id)
+    if invoice is None:
+        raise ClosingError(
+            "Verifikationen rättar betalningen av en faktura som bokfördes vid årsskiftet. Rätta fakturans "
+            "verifikation i stället, så följer den här med."
+        )
+    end = closing.fiscal_year.end_date
+    if when is not None and when != end:
+        raise ClosingError(f"En faktura som bokförts vid årsskiftet rättas på samma dag, {end.isoformat()}.")
+    later = [p for p in invoice.payments if p.payment_date > end and p.verification_id is not None]
+    if len(later) > len(_cutoff_corrections(db, closing, verification)):
+        raise ClosingError(
+            "Fakturan är betald, och betalningen är bokförd mot fordran eller skulden. Rätta den med en kreditfaktura."
+        )
+    return end
+
+
+def undo_cutoff(db: Session, verification: Verification, user: User | None) -> None:
+    """An invoice booked at the year end is reversed: it counts as not booked again, and so
+    do the payments that were corrected because of it."""
+    closing = _cutoff_closing(db, verification)
+    invoice = _cutoff_invoice(db, verification.id)
+    if closing is None or invoice is None:
+        return
+    undone = [verification.id]
+    for correction in _cutoff_corrections(db, closing, verification):
+        if correction.reversed_by_verification_id is None:
+            ledger_service.create_reversal(
+                db,
+                correction,
+                user,
+                transaction_date=ledger_service.first_open_day(db, closing.company_id, correction.transaction_date),
+            )
+        undone.append(correction.id)
+    invoice.invoice_verification_id = None
+    closing.set_list(
+        "cutoff_verification_ids", [i for i in closing.get_list("cutoff_verification_ids") if i not in undone]
+    )
+    add_event(db, closing, "cash_cutoff_undone", user, details={"verifications": undone})
+
+
 def assert_editable(closing: YearEndClosing) -> None:
     if closing.status != ClosingStatus.IN_PROGRESS:
         raise ClosingError("Bokslutet är slutfört. Öppna året igen för att ändra det.")
@@ -207,12 +337,22 @@ def acknowledgements(closing: YearEndClosing) -> dict[str, dict]:
     return {a["code"]: a for a in closing.get_list("acknowledgements")}
 
 
-def acknowledge(closing: YearEndClosing, code: str, note: str, user: User | None) -> None:
+def acknowledge(closing: YearEndClosing, code: str, note: str, user: User | None, detail: str | None = None) -> None:
+    """``detail`` is the text of the warning. It has the amounts, so the warning comes
+    back if they change."""
     assert_editable(closing)
     if not note or not note.strip():
         raise ClosingError("Skriv en kort förklaring till varför varningen kan kvitteras")
     items = [a for a in closing.get_list("acknowledgements") if a["code"] != code]
-    items.append({"code": code, "note": note.strip(), "user": user_label(user), "at": datetime.utcnow().isoformat()})
+    items.append(
+        {
+            "code": code,
+            "note": note.strip(),
+            "user": user_label(user),
+            "at": datetime.utcnow().isoformat(),
+            "detail": detail,
+        }
+    )
     closing.set_list("acknowledgements", items)
 
 
@@ -346,6 +486,16 @@ def validate_adjustment(adj: YearEndAdjustment) -> None:
     for account in (adj.debit_account, adj.credit_account):
         if not (1000 <= account <= 8989):
             raise ClosingError(f"Konto {account} kan inte användas i en justering")
+        if 2600 <= account <= 2699:
+            raise ClosingError(
+                f"Konto {account} är ett momskonto. Bokslutets poster får inte ändra momsen: bokför en vanlig "
+                "verifikation i en öppen momsperiod."
+            )
+        if account >= 8900:
+            raise ClosingError(
+                f"Konto {account} är ett skattekonto. Skatten räknas ut i steget Skatt och resultat och bokförs "
+                "när bokslutet slutförs."
+            )
     if adj.debit_account == adj.credit_account:
         raise ClosingError("Debet- och kreditkonto måste vara olika")
     amount = _d(adj.amount)
@@ -856,6 +1006,9 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             allocation = min(max(_kr_down(_d(closing.pfond_amount)), ZERO), max_allocation)
         else:
             allocation = max_allocation
+        # What is booked by hand stays booked, so it is deducted as well (up to the limit)
+        chosen_allocation = allocation
+        allocation = max(allocation, min(existing_allocation, max_allocation))
         new_allocation = allocation - existing_allocation
         fund_account = account_service.periodiseringsfond_account(tax_year)
         if new_allocation > 0:
@@ -866,16 +1019,21 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             ]
             entries.append(PlannedEntry("fund_allocation", label, end, "closing", lines))
             current = _apply(current, lines)
-        elif new_allocation < 0:
+        elif chosen_allocation < existing_allocation:
             notes.append(
                 "Mer än det valda beloppet är redan avsatt till periodiseringsfond för hand. "
                 "Rätta den verifikationen om avsättningen ska minska."
+            )
+        if existing_allocation > max_allocation:
+            notes.append(
+                f"Avsättningen som är bokförd för hand är större än den högsta tillåtna ({_kr_text(max_allocation)}). "
+                "Bara den tillåtna delen är avdragen i skatteberäkningen."
             )
 
         taxable = taxable_before_allocation - allocation
         tax_base = tax_rates.round_down_to_ten(taxable) if taxable > 0 else ZERO
         tax_total = tax_rates.corporate_tax(taxable, rates) if taxable > 0 else ZERO
-        booked_tax = _sum_range(balances, 8900, 8989)
+        booked_tax = _sum_range(current, 8900, 8989)
         new_tax = tax_total - booked_tax
         if new_tax:
             label = "Skatt på årets resultat"
@@ -906,6 +1064,7 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
             "taxable_before_allocation": taxable_before_allocation,
             "max_allocation": max_allocation,
             "allocation": allocation,
+            "allocation_not_deductible": max(existing_allocation - allocation, ZERO),
             "allocation_choice": closing.pfond_choice,
             "fund_account": fund_account,
             "taxable": taxable,
@@ -930,7 +1089,7 @@ def build_plan(db: Session, company: Company, fiscal_year: FiscalYear, closing: 
     # 6. the next year's first day: move the result (and a sole trader's private accounts)
     if profile is not None:
         first, last = profile.carry_accounts
-        next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+        next_year = fiscal_year_service.following_fiscal_year(db, fiscal_year)
         moved = moved_in_next_year(db, next_year, profile)
         carry_lines = []
         total = ZERO
@@ -1431,15 +1590,24 @@ def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, 
 
 
 def book_cutoff(
-    db: Session, company: Company, fiscal_year: FiscalYear, closing: YearEndClosing, user: User | None
+    db: Session,
+    company: Company,
+    fiscal_year: FiscalYear,
+    closing: YearEndClosing,
+    user: User | None,
+    after_declaration: bool = False,
 ) -> list[Verification]:
     """Book every invoice that was open at the end of the year (cash method), one
     verification each on the last day of the year. A payment of such an invoice
     that is already booked as income or cost next year is corrected so that it
-    clears the receivable or payable instead."""
+    clears the receivable or payable instead.
+
+    ``after_declaration``: the last VAT period is already declared and locked. The VAT
+    still belongs to it, so the user has said that they will correct that declaration."""
     from app.models.default_account import DefaultAccountType
     from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
 
+    lock_for_booking(db, closing)
     assert_editable(closing)
     candidates = cutoff_candidates(db, company, fiscal_year)
     if not candidates:
@@ -1463,6 +1631,7 @@ def book_cutoff(
                 transaction_date=fiscal_year.end_date,
                 description=f"{c['label']}, obetald {long_date(fiscal_year.end_date)}",
                 lines=lines,
+                year_end=after_declaration or not any(vats.values()),
             )
             inv.invoice_verification_id = verification.id
             booked.append(verification)
@@ -1475,9 +1644,14 @@ def book_cutoff(
             ):
                 if payment.verification_id is None:
                     continue
-                pay_year = fixed_asset_service.fiscal_year_for_date(db, company.id, payment.payment_date)
+                # in a declared period: corrected on the first day that is open
+                corrected_on = ledger_service.first_open_day(db, company.id, payment.payment_date)
+                pay_year = fixed_asset_service.fiscal_year_for_date(db, company.id, corrected_on)
                 if pay_year is None:
-                    continue
+                    raise ClosingError(
+                        f"Betalningen av {c['label']} behöver rättas {corrected_on.isoformat()}, men inget räkenskapsår "
+                        "omfattar det datumet. Lägg upp året först."
+                    )
                 share = _d(payment.amount) / c["total_amount"]
                 p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer)
                 correction = [
@@ -1491,7 +1665,7 @@ def book_cutoff(
                     company_id=company.id,
                     fiscal_year=pay_year,
                     series="A",
-                    transaction_date=payment.payment_date,
+                    transaction_date=corrected_on,
                     description=f"Rättelse av betalning, {c['label']}: fordran/skuld bokförd i bokslutet {fiscal_year.label}",
                     lines=correction,
                 )
@@ -1499,10 +1673,17 @@ def book_cutoff(
     except ledger_service.PeriodLockedError as e:
         raise ClosingError(
             f"{e} Med kontantmetoden ska obetalda fakturor bokföras på det gamla året innan momsdeklarationen för "
-            "årets sista period lämnas, eftersom momsen hör till den perioden."
+            "årets sista period lämnas, eftersom momsen hör till den perioden. Är den redan lämnad kan du bokföra dem "
+            "ändå och sedan lämna en rättad momsdeklaration för perioden."
         ) from e
     _remember(closing, "cutoff_verification_ids", [v.id for v in booked])
-    add_event(db, closing, "cash_cutoff", user, details={"verifications": [v.id for v in booked]})
+    add_event(
+        db,
+        closing,
+        "cash_cutoff",
+        user,
+        details={"verifications": [v.id for v in booked], "after_declaration": after_declaration},
+    )
     return booked
 
 
@@ -1640,20 +1821,26 @@ def _drafts(db: Session, company_id: int, fiscal_year: FiscalYear) -> int:
     return count
 
 
-def _unbalanced(db: Session, company_id: int, fiscal_year_id: int) -> list[str]:
+def _unbalanced(db: Session, company_id: int, fiscal_year_id: int) -> list[tuple[str, Decimal]]:
+    """Verifications where debit and credit differ, with the difference."""
     from sqlalchemy import func
 
     from app.models.verification import TransactionLine
 
     rows = (
-        db.query(Verification.series, Verification.verification_number)
+        db.query(
+            Verification.series,
+            Verification.verification_number,
+            func.sum(TransactionLine.debit) - func.sum(TransactionLine.credit),
+        )
         .join(TransactionLine, TransactionLine.verification_id == Verification.id)
         .filter(Verification.company_id == company_id, Verification.fiscal_year_id == fiscal_year_id)
         .group_by(Verification.id, Verification.series, Verification.verification_number)
         .having(func.sum(TransactionLine.debit) != func.sum(TransactionLine.credit))
         .all()
     )
-    return [f"{s}{n}" for s, n in rows]
+    found = [(f"{s}{n}", _kr_ore(_d(difference))) for s, n, difference in rows]
+    return [(label, difference) for label, difference in found if difference]
 
 
 def _series_summary(db: Session, company_id: int, fiscal_year_id: int) -> tuple[str, int]:
@@ -1689,8 +1876,9 @@ def run_checks(
     acks = acknowledgements(closing) if closing else {}
 
     def add(check: Check) -> None:
-        if check.severity == "warning" and check.code in acks:
-            check.acknowledged = acks[check.code]
+        ack = acks.get(check.code)
+        if check.severity == "warning" and ack and ack.get("detail") in (None, check.detail):
+            check.acknowledged = ack
         checks.append(check)
 
     # the year has ended
@@ -1784,13 +1972,15 @@ def run_checks(
                 for d in differences[:3]
             )
             more = f" och {len(differences) - 3} till" if len(differences) > 3 else ""
+            problem = fiscal_year_service.carry_problem(db, previous)
             add(
                 Check(
                     "opening_balances",
                     "blocking",
                     "Ingående balanser stämmer inte med föregående års utgående",
-                    f"{listed}{more}. Ingående balans ska vara samma som föregående års utgående balans.",
-                    {"type": "carry_opening_balances", "label": "Uppdatera ingående balanser"},
+                    f"{listed}{more}. "
+                    + (problem or "Ingående balans ska vara samma som föregående års utgående balans."),
+                    None if problem else {"type": "carry_opening_balances", "label": "Uppdatera ingående balanser"},
                 )
             )
         else:
@@ -1821,13 +2011,31 @@ def run_checks(
         series_text, count = _series_summary(db, company.id, fiscal_year.id)
         add(Check("gaps", "ok", "Obruten nummerserie", f"Verifikationer {series_text}, inga luckor."))
     unbalanced = _unbalanced(db, company.id, fiscal_year.id)
-    if unbalanced:
+    labels = ", ".join(label for label, _ in unbalanced[:5])
+    if len(unbalanced) > 5:
+        labels += f" och {len(unbalanced) - 5} till"
+    total_off = sum((difference for _, difference in unbalanced), ZERO)
+    total_text = f"{abs(total_off):.2f}".replace(".", ",") + " kr"
+    if unbalanced and abs(total_off) < 1 and all(abs(difference) < 1 for _, difference in unbalanced):
+        # Invoices booked by earlier versions could be some öre off, and a posted
+        # verification cannot be changed
+        add(
+            Check(
+                "unbalanced",
+                "warning",
+                "Öresdifferenser i verifikationer",
+                f"Debet och kredit skiljer sig med mindre än en krona i {labels}, sammanlagt "
+                f"{total_text}. Det kommer från avrundning av fakturarader. Kvittera om du har kontrollerat dem.",
+                {"type": "link", "label": "Visa verifikationer", "to": "/verifications"},
+            )
+        )
+    elif unbalanced:
         add(
             Check(
                 "unbalanced",
                 "blocking",
                 "Verifikationer som inte balanserar",
-                f"Debet och kredit skiljer sig i {', '.join(unbalanced[:5])}. Rätta dem med en ändringsverifikation.",
+                f"Debet och kredit skiljer sig i {labels}, sammanlagt {total_text}. Rätta dem med en ändringsverifikation.",
                 {"type": "link", "label": "Visa verifikationer", "to": "/verifications"},
             )
         )
@@ -2238,6 +2446,7 @@ def complete(
     today: date | None = None,
 ) -> dict:
     """Book the closing, close and lock the year, and open the next one."""
+    lock_for_booking(db, closing)
     assert_editable(closing)
     checks = run_checks(db, company, fiscal_year, closing, today)
     blocking = [c for c in checks if c.severity == "blocking"]
@@ -2345,6 +2554,14 @@ def reopen(
 
     if not reason or not reason.strip():
         raise ClosingError("Skriv varför året öppnas igen")
+    lock_for_booking(db, closing)
+    next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+    if (
+        closing.status in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
+        and next_year is not None
+        and next_year.is_closed
+    ):
+        raise ClosingError(f"{next_year.label} är stängt. Öppna det året först.")
     if closing.status == ClosingStatus.CLOSED_ELSEWHERE:
         fiscal_year.is_closed = False
         closing.status = ClosingStatus.IN_PROGRESS
@@ -2362,9 +2579,6 @@ def reopen(
         raise ClosingError(
             "Vinstdispositionen är bokförd. Årsstämman har fastställt bokslutet, så året kan inte öppnas."
         )
-    next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
-    if next_year is not None and next_year.is_closed:
-        raise ClosingError(f"{next_year.label} är stängt. Öppna det året först.")
 
     fiscal_year.is_closed = False
     db.flush()
@@ -2421,6 +2635,7 @@ def book_appropriation(
     profile = company_forms.get_profile(company)
     if profile is None or not profile.has_profit_appropriation:
         raise ClosingError("Vinstdisposition görs bara i aktiebolag")
+    lock_for_booking(db, closing)
     if closing.status != ClosingStatus.COMPLETED:
         raise ClosingError("Slutför bokslutet först")
     if closing.appropriation_verification_id:
@@ -2436,7 +2651,7 @@ def book_appropriation(
     balances = fiscal_year_service.closing_balances(db, meeting_year)
     carried = -balances.get(2098, ZERO)
     free_equity = -_sum_range(balances, 2090, 2098)
-    if dividend > free_equity:
+    if dividend > 0 and dividend > free_equity:  # without a dividend, a loss can always be carried
         raise ClosingError(f"Utdelningen kan inte vara större än det fria egna kapitalet ({_kr_text(free_equity)}).")
     if carried == 0 and dividend == 0:
         raise ClosingError("Det finns inget resultat att disponera på 2098")
@@ -2459,6 +2674,18 @@ def book_appropriation(
     closing.appropriation_verification_id = verification.id
     add_event(db, closing, "appropriation", user, details={"verification": verification.id, "dividend": str(dividend)})
     return verification
+
+
+def undo_appropriation(db: Session, verification_id: int, user: User | None) -> None:
+    """The verification of a vinstdisposition is cancelled: it can be booked again."""
+    for closing in (
+        db.query(YearEndClosing).filter(YearEndClosing.appropriation_verification_id == verification_id).all()
+    ):
+        closing.appropriation_verification_id = None
+        closing.meeting_date = None
+        closing.dividend = None
+        add_event(db, closing, "appropriation_undone", user, details={"verification": verification_id})
+    db.flush()
 
 
 FILING_KINDS = {"declaration": "declaration_filed_on", "annual_report": "annual_report_filed_on"}
@@ -2566,7 +2793,7 @@ def _next_label(fiscal_year: FiscalYear) -> str:
 
 def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: YearEndClosing) -> dict:
     """What will be booked (or, once completed, what was booked) in both years."""
-    next_year = fiscal_year_service.next_fiscal_year(db, fiscal_year)
+    next_year = fiscal_year_service.following_fiscal_year(db, fiscal_year)
     if closing.status == ClosingStatus.COMPLETED:
         booked = [db.get(Verification, vid) for vid in closing.get_list("verification_ids")]
         booked_next = [db.get(Verification, vid) for vid in closing.get_list("next_year_verification_ids")]
@@ -2798,6 +3025,7 @@ def overview(
     profile = company_forms.get_profile(company)
     previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
     previous_closing = get_closing(db, previous) if previous else None
+    following = fiscal_year_service.next_fiscal_year(db, fiscal_year)
     deadlines = [
         d.as_dict()
         for d in sorted(deadline_service.annual_deadlines(db, company, fiscal_year, today=today), key=lambda d: d.due)
@@ -2867,6 +3095,7 @@ def overview(
             and not closing.declaration_filed_on
             and not closing.annual_report_filed_on
             and not closing.appropriation_verification_id
+            and not (following is not None and following.is_closed)
         ),
         "is_admin": bool(user and user.is_admin),
     }

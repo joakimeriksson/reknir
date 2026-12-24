@@ -16,6 +16,7 @@ from app.models.default_account import DefaultAccount
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.models.verification import Verification
+from app.models.year_end_closing import ClosingStatus, YearEndClosing
 from app.schemas.company import CompanyCreate, CompanyResponse, CompanyUpdate
 from app.schemas.compliance import PeriodLockCreate, PeriodLockResponse, PeriodLockStatus
 from app.services import company_forms, company_service, deadline_service, default_account_service, ledger_service
@@ -205,6 +206,20 @@ def update_company(
                     f"in fiscal year {current_fy.label}. The method can only be changed before the first "
                     f"verification of a new fiscal year.",
                 )
+
+    # A completed closing was made with the rules of the company form, and so is its tax return
+    if "company_form" in update_data and update_data["company_form"] != company.company_form:
+        completed = (
+            db.query(YearEndClosing)
+            .filter(YearEndClosing.company_id == company_id, YearEndClosing.status == ClosingStatus.COMPLETED)
+            .first()
+        )
+        if completed is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Bolagsformen kan inte ändras: bokslutet för {completed.fiscal_year.label} är gjort med den. "
+                "Öppna det året igen först.",
+            )
 
     # Update fields
     for field, value in update_data.items():

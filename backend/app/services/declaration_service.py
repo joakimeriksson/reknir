@@ -276,6 +276,7 @@ INK2R_INCOME: list[tuple[int, int, str, str, str | None]] = [
     (8390, 8399, "income", "7417", None),
     (8400, 8499, "cost", "7522", None),
     (8500, 8799, "net", "7417", "7522"),
+    (8800, 8809, "net", "7422", "7527"),  # not in BAS, but counted as a disposition in the result
     (8810, 8810, "net", "7420", "7525"),
     (8811, 8811, "cost", "7525", None),
     (8812, 8818, "net", "7420", "7525"),
@@ -352,6 +353,8 @@ INK2S_FIELDS = {
     ]
 }
 
+INK2S_DEDUCTED = {"7750", "7754", "7763"}
+
 INK2_FIELDS = {
     f.code: f
     for f in [
@@ -371,13 +374,20 @@ def ink2s(tax: dict, final_result: Decimal, booked_tax: Decimal) -> dict[str, in
         "7650": final_result if final_result >= 0 else ZERO,
         "7750": -final_result if final_result < 0 else ZERO,
         "7651": booked_tax,
-        "7653": _d(tax.get("non_deductible")),
+        # with a fund allocation above the limit, which is booked but not deductible
+        "7653": _d(tax.get("non_deductible")) + _d(tax.get("allocation_not_deductible")),
         "7754": _d(tax.get("tax_free")),
         "7654": _d(tax.get("schablon")),
         "7673": _d(tax.get("uplift")),
         "7763": _d(tax.get("previous_loss")),
     }
     taxable = _d(tax.get("taxable"))
+    # Öre are dropped on every row, so the rows can add up to a few kronor from the exact
+    # amount. 4.15/4.16 is the sum of the rows as they are declared.
+    whole = {code: _whole(v) for code, v in fields.items()}
+    declared = sum(-v if code in INK2S_DEDUCTED else v for code, v in whole.items())
+    if abs(declared - taxable) <= len(fields):
+        taxable = Decimal(declared)
     fields["7670"] = taxable if taxable > 0 else ZERO
     fields["7770"] = -taxable if taxable < 0 else ZERO
     return {code: _whole(v) for code, v in fields.items() if _whole(v) != 0}

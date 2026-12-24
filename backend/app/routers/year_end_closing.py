@@ -17,6 +17,7 @@ from app.schemas.year_end_closing import (
     AdjustmentCreate,
     AdjustmentUpdate,
     AppropriationRequest,
+    CashCutoffCreate,
     ChecklistUpdate,
     ClosingUpdate,
     CompleteRequest,
@@ -28,6 +29,7 @@ from app.schemas.year_end_closing import (
 from app.services import (
     declaration_service,
     fiscal_year_service,
+    ledger_service,
     sru_service,
 )
 from app.services import year_end_closing_service as service
@@ -155,12 +157,14 @@ async def get_checks(
     closing = service.get_closing(db, fiscal_year)
     checks = service.run_checks(db, company, fiscal_year, closing)
     balances = fiscal_year_service.closing_balances(db, fiscal_year)
+    through = ledger_service.locked_through(db, company.id)
     return {
         "checks": [c.as_dict() for c in checks],
         "counts": service.check_counts(checks),
         "reconciliations": service.reconciliation_rows(db, fiscal_year, closing, balances),
         "checklist": service.checklist(fiscal_year, closing),
         "cash_cutoff": service.cutoff_candidates(db, company, fiscal_year),
+        "cash_cutoff_locked": bool(through and through >= fiscal_year.end_date),
     }
 
 
@@ -204,10 +208,12 @@ async def add_acknowledgement(
     db: Session = Depends(get_db),
 ):
     """Acknowledge a warning with an explanation (kvittera)."""
-    fiscal_year, _ = await _context(db, fiscal_year_id, current_user)
+    fiscal_year, company = await _context(db, fiscal_year_id, current_user)
     closing = _closing(db, fiscal_year)
     with _errors(db):
-        service.acknowledge(closing, body.code, body.note, current_user)
+        checks = service.run_checks(db, company, fiscal_year, closing)
+        detail = next((c.detail for c in checks if c.code == body.code), None)
+        service.acknowledge(closing, body.code, body.note, current_user, detail)
         db.commit()
     return closing.get_list("acknowledgements")
 
@@ -246,13 +252,18 @@ async def get_cash_cutoff(
 
 @router.post("/fiscal-years/{fiscal_year_id}/closing/cash-method-cutoff")
 async def book_cash_cutoff(
-    fiscal_year_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    fiscal_year_id: int,
+    body: CashCutoffCreate | None = None,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ):
     """Cash method: book the invoices that were unpaid at the end of the year."""
     fiscal_year, company = await _context(db, fiscal_year_id, current_user)
     closing = _closing(db, fiscal_year)
     with _errors(db):
-        booked = service.book_cutoff(db, company, fiscal_year, closing, current_user)
+        booked = service.book_cutoff(
+            db, company, fiscal_year, closing, current_user, bool(body and body.after_declaration)
+        )
         db.commit()
     return {"booked": [service._verification_view(v) for v in booked]}
 

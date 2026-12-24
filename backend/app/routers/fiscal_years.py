@@ -305,6 +305,9 @@ def carry_opening_balances(
     previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
     if previous is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Det finns inget tidigare räkenskapsår")
+    problem = fiscal_year_service.carry_problem(db, previous)
+    if problem:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
     result = fiscal_year_service.carry_opening_balances(db, previous, fiscal_year)
     db.commit()
     return result

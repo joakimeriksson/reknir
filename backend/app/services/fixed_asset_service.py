@@ -136,7 +136,7 @@ def _planned_exact(asset: FixedAsset, through: date) -> Decimal:
     opening = Decimal(asset.opening_accumulated_depreciation or 0)
     if asset.opening_accumulated_as_of is not None and opening > 0:
         as_of = _month(asset.opening_accumulated_as_of)
-        if last <= as_of:
+        if last < as_of:
             return min(monthly * max(0, last - first + 1), opening, total)
         return min(opening + monthly * (last - as_of), total)
     months = max(0, min(last - first + 1, asset.useful_life_months))
@@ -148,8 +148,21 @@ def accumulated_at(asset: FixedAsset, day: date) -> Decimal:
     return _round_kr(_planned_exact(asset, day))
 
 
+def accumulated_before(asset: FixedAsset, start: date, end: date) -> Decimal:
+    """Accumulated depreciation the period starts from.
+
+    Depreciation up to ``opening_accumulated_as_of`` was booked in the other
+    program, so a period that has days up to that date starts from what was
+    accumulated then: only what comes after it is left to book.
+    """
+    as_of = asset.opening_accumulated_as_of
+    if as_of is not None and Decimal(asset.opening_accumulated_depreciation or 0) > 0 and start <= as_of:
+        return accumulated_at(asset, min(as_of, end))
+    return accumulated_at(asset, start - timedelta(days=1))
+
+
 def planned_for_period(asset: FixedAsset, start: date, end: date) -> Decimal:
-    return accumulated_at(asset, end) - accumulated_at(asset, start - timedelta(days=1))
+    return max(accumulated_at(asset, end) - accumulated_before(asset, start, end), ZERO)
 
 
 def _booked(asset: FixedAsset) -> dict[int, Decimal]:
@@ -183,7 +196,7 @@ class YearFigures:
 
 def year_figures(asset: FixedAsset, fiscal_year: FiscalYear) -> YearFigures:
     booked = _booked(asset)
-    accumulated_start = accumulated_at(asset, fiscal_year.start_date - timedelta(days=1))
+    accumulated_start = accumulated_before(asset, fiscal_year.start_date, fiscal_year.end_date)
     if fiscal_year.id in booked:
         depreciation, is_booked = booked[fiscal_year.id], True
     else:
@@ -260,7 +273,7 @@ def plan(db: Session, asset: FixedAsset) -> list[dict]:
             status = "pending" if fy is not None else "plan"
         accumulated = accumulated_at(asset, period["end"])
         if fy is not None and fy.id in booked:
-            accumulated = accumulated_at(asset, period["start"] - timedelta(days=1)) + depreciation
+            accumulated = accumulated_before(asset, period["start"], period["end"]) + depreciation
         disposed = asset.disposed_date is not None and period["start"] <= asset.disposed_date <= period["end"]
         rows.append(
             {
@@ -534,6 +547,37 @@ def fiscal_year_for_date(db: Session, company_id: int, day: date) -> FiscalYear 
     )
 
 
+def _check_depreciation_is_booked(
+    db: Session, asset: FixedAsset, fiscal_year: FiscalYear, booked_before: Decimal
+) -> None:
+    """Refuse a disposal that would take more depreciation off 12x9 than the account holds.
+
+    Only when the year's opening balances are final: with last year still open, its
+    depreciation is booked later, by that year's closing.
+    """
+    previous = fiscal_year_service.previous_fiscal_year(db, fiscal_year)
+    if previous is not None and not previous.is_closed:
+        return
+    ledger = -fiscal_year_service.closing_balances(db, fiscal_year).get(asset.accumulated_account, ZERO)
+    if booked_before - ledger > KR:  # the register is in whole kronor
+        raise ValueError(
+            f"Enligt planen är {asset.name} avskriven med {booked_before:.0f} kr före {fiscal_year.label}, men på konto "
+            f"{asset.accumulated_account} finns bara {max(ledger, ZERO):.0f} kr. Bokför de avskrivningar som saknas, "
+            "eller rätta tillgången i registret, innan den säljs eller utrangeras."
+        )
+
+
+def undo_disposal(db: Session, verification_id: int) -> None:
+    """The verification of a sale or scrapping is cancelled: the asset is held again."""
+    for asset in db.query(FixedAsset).filter(FixedAsset.disposal_verification_id == verification_id).all():
+        asset.disposed_date = None
+        asset.disposal_amount = None
+        asset.disposal_verification_id = None
+        for row in [d for d in asset.depreciations if d.verification_id == verification_id]:
+            asset.depreciations.remove(row)
+    db.flush()
+
+
 def dispose(
     db: Session,
     asset: FixedAsset,
@@ -566,9 +610,10 @@ def dispose(
     if fiscal_year.id in _booked(asset):
         raise ValueError("Årets avskrivning för tillgången är redan bokförd i bokslutet")
 
-    booked_before = accumulated_at(asset, fiscal_year.start_date - timedelta(days=1))
+    booked_before = accumulated_before(asset, fiscal_year.start_date, fiscal_year.end_date)
+    _check_depreciation_is_booked(db, asset, fiscal_year, booked_before)
     asset.disposed_date = disposed_date  # depreciation stops the month before
-    depreciation = accumulated_at(asset, fiscal_year.end_date) - booked_before
+    depreciation = max(accumulated_at(asset, fiscal_year.end_date) - booked_before, ZERO)
     cost = Decimal(asset.acquisition_cost)
     book_value = cost - booked_before - depreciation
     result = sale_amount - book_value

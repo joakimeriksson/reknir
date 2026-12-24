@@ -56,6 +56,11 @@ class AcknowledgementCreate(BaseModel):
     note: str = Field(..., min_length=1, max_length=1000)
 
 
+class CashCutoffCreate(BaseModel):
+    # the last VAT period is already declared; the user will correct that declaration
+    after_declaration: bool = False
+
+
 class CompleteRequest(BaseModel):
     confirm: bool = False
 

@@ -15,6 +15,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, SupplierInvoice
 from app.models.user import User
 from app.models.verification import TransactionLine, Verification
+from app.models.year_end_closing import YearEndClosing
 from app.schemas.attachment import AttachmentLinkCreate, EntityAttachmentItem
 from app.schemas.compliance import GapExplanationCreate, GapItem, ReversalCreate
 from app.schemas.verification import (
@@ -23,7 +24,7 @@ from app.schemas.verification import (
     VerificationResponse,
     VerificationUpdate,
 )
-from app.services import ledger_service
+from app.services import fixed_asset_service, ledger_service, year_end_closing_service
 
 router = APIRouter()
 
@@ -335,6 +336,15 @@ async def delete_verification(
     if verification.locked:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot delete locked verification")
 
+    # A closing keeps the ids of what it booked, also in the archive
+    if any(
+        verification_id in closing.get_list("all_verification_ids")
+        for closing in db.query(YearEndClosing).filter(YearEndClosing.company_id == verification.company_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Verifikationen hör till ett bokslut och kan inte raderas."
+        )
+
     # Reverse account balance changes
     for line in verification.transaction_lines:
         account = db.query(Account).filter(Account.id == line.account_id).first()
@@ -368,6 +378,9 @@ async def delete_verification(
     db.query(SupplierInvoice).filter(SupplierInvoice.payment_verification_id == verification_id).update(
         {"payment_verification_id": None}
     )
+
+    fixed_asset_service.undo_disposal(db, verification_id)
+    year_end_closing_service.undo_appropriation(db, verification_id, current_user)
 
     # Delete verification (cascade will delete lines)
     db.delete(verification)
@@ -407,11 +420,18 @@ async def reverse_verification(
     await verify_company_access(verification.company_id, current_user, db)
     body = body or ReversalCreate()
     try:
+        when = year_end_closing_service.check_reversal(db, verification, body.transaction_date)
         reversal = ledger_service.create_reversal(
-            db, verification, current_user, description=body.description, transaction_date=body.transaction_date
+            db, verification, current_user, description=body.description, transaction_date=when
         )
+        year_end_closing_service.undo_cutoff(db, verification, current_user)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    # Cancelled within its own year, the disposal or vinstdisposition never happened.
+    # A reversal in a later year is a correction there; the earlier year keeps its history.
+    if reversal.fiscal_year_id == verification.fiscal_year_id:
+        fixed_asset_service.undo_disposal(db, verification.id)
+        year_end_closing_service.undo_appropriation(db, verification.id, current_user)
     db.commit()
     db.refresh(reversal)
     return _response(db, reversal)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import desc, func, or_
@@ -63,6 +63,12 @@ def locked_through(db: Session, company_id: int) -> date | None:
     return value
 
 
+def first_open_day(db: Session, company_id: int, day: date) -> date:
+    """``day``, or the day after the period lock if ``day`` is locked."""
+    through = locked_through(db, company_id)
+    return day if through is None or day > through else through + timedelta(days=1)
+
+
 def is_fiscal_year_boundary(db: Session, company_id: int, day: date) -> bool:
     """True if ``day`` is the first or the last day of one of the company's fiscal years."""
     return (
@@ -77,7 +83,7 @@ def is_fiscal_year_boundary(db: Session, company_id: int, day: date) -> bool:
 
 
 def assert_period_open(db: Session, company_id: int, transaction_date: date, *, year_end: bool = False) -> None:
-    """Raise PeriodLockedError if ``transaction_date`` is in a locked period.
+    """Raise PeriodLockedError if ``transaction_date`` is in a locked period or a closed year.
 
     ``year_end``: the entry is part of a year-end closing (bokslutspost): dated the
     last day of a fiscal year, or its reversal on the first day of the next. The
@@ -87,6 +93,20 @@ def assert_period_open(db: Session, company_id: int, transaction_date: date, *, 
     invoices) are posted without ``year_end`` and must be made before the last
     VAT period is declared.
     """
+    # A closed year takes no entries, also when it was closed without a period lock
+    # (marked as closed in another program, imported, or closed by hand)
+    closed = (
+        db.query(FiscalYear)
+        .filter(
+            FiscalYear.company_id == company_id,
+            FiscalYear.start_date <= transaction_date,
+            FiscalYear.end_date >= transaction_date,
+            FiscalYear.is_closed.is_(True),
+        )
+        .first()
+    )
+    if closed is not None:
+        raise PeriodLockedError(transaction_date, closed.end_date)
     through = locked_through(db, company_id)
     if through is None or transaction_date > through:
         return
