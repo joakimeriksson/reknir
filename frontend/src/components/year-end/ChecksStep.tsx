@@ -28,6 +28,7 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
   const { showToast } = useToast()
   const [data, setData] = useState<ClosingChecks | null>(null)
   const [busy, setBusy] = useState(false)
+  const [willCorrectVat, setWillCorrectVat] = useState(false)
   const [acknowledging, setAcknowledging] = useState<ClosingCheck | null>(null)
 
   const load = useCallback(async () => {
@@ -77,6 +78,8 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
   const warnings = data.checks.filter((c) => c.severity === 'warning')
   const ok = data.checks.filter((c) => c.severity === 'ok')
   const done = data.checklist.filter((i) => i.status !== 'open').length
+  // the VAT belongs to a period that is already declared: that declaration must be corrected
+  const vatAlreadyDeclared = data.cash_cutoff_locked && data.cash_cutoff.some((c) => Number(c.open_vat) !== 0)
   const end = longDate(overview.fiscal_year.end_date)
 
   return (
@@ -213,10 +216,27 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
             mot kundfordran och leverantörsskulden, inte som ny intäkt eller kostnad. En betalning som redan är bokförd
             som intäkt nästa år rättas automatiskt.
           </p>
+          {vatAlreadyDeclared && (
+            <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <p>
+                Perioden är låst, så momsdeklarationen är troligen redan lämnad. Momsen på fakturorna hör ändå till den
+                perioden. Bokför dem här och lämna sedan en rättad momsdeklaration för perioden till Skatteverket.
+              </p>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={willCorrectVat}
+                  onChange={(e) => setWillCorrectVat(e.target.checked)}
+                />
+                Jag lämnar en rättad momsdeklaration för årets sista period
+              </label>
+            </div>
+          )}
           <button
             type="button"
-            disabled={busy}
-            onClick={() => run(() => yearEndApi.bookCashCutoff(fyId), 'De obetalda fakturorna är bokförda')}
+            disabled={busy || (vatAlreadyDeclared && !willCorrectVat)}
+            onClick={() => run(() => yearEndApi.bookCashCutoff(fyId, vatAlreadyDeclared && willCorrectVat), 'De obetalda fakturorna är bokförda')}
             className="btn btn-primary min-h-[44px]"
           >
             Bokför obetalda fakturor

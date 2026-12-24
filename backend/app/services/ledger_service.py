@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import desc, func, or_
@@ -61,6 +61,12 @@ def next_verification_number(db: Session, company_id: int, series: str, fiscal_y
 def locked_through(db: Session, company_id: int) -> date | None:
     value = db.query(func.max(PeriodLock.locked_through)).filter(PeriodLock.company_id == company_id).scalar()
     return value
+
+
+def first_open_day(db: Session, company_id: int, day: date) -> date:
+    """``day``, or the day after the period lock if ``day`` is locked."""
+    through = locked_through(db, company_id)
+    return day if through is None or day > through else through + timedelta(days=1)
 
 
 def is_fiscal_year_boundary(db: Session, company_id: int, day: date) -> bool:

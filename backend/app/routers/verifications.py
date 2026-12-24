@@ -420,10 +420,11 @@ async def reverse_verification(
     await verify_company_access(verification.company_id, current_user, db)
     body = body or ReversalCreate()
     try:
-        year_end_closing_service.assert_not_closing_entry(db, verification)
+        when = year_end_closing_service.check_reversal(db, verification, body.transaction_date)
         reversal = ledger_service.create_reversal(
-            db, verification, current_user, description=body.description, transaction_date=body.transaction_date
+            db, verification, current_user, description=body.description, transaction_date=when
         )
+        year_end_closing_service.undo_cutoff(db, verification, current_user)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     # Cancelled within its own year, the disposal or vinstdisposition never happened.

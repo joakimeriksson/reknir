@@ -234,7 +234,8 @@ def create_invoice_payment_verification(
             .first()
         )
     else:
-        bank_account = db.query(Account).filter(Account.id == bank_account_id).first()
+        # the web page sends the account of the year that is selected there
+        bank_account = _account_in_year(db, bank_account_id, fiscal_year)
 
     if not bank_account:
         raise ValueError("Bank account not found")
@@ -554,7 +555,8 @@ def create_supplier_invoice_payment_verification(
             .first()
         )
     else:
-        bank_account = db.query(Account).filter(Account.id == bank_account_id).first()
+        # the web page sends the account of the year that is selected there
+        bank_account = _account_in_year(db, bank_account_id, fiscal_year)
 
     if not bank_account:
         raise ValueError("Bank account not found")

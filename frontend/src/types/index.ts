@@ -1148,6 +1148,7 @@ export interface ClosingChecks {
   reconciliations: ClosingReconciliation[]
   checklist: ClosingChecklistItem[]
   cash_cutoff: CutoffCandidate[]
+  cash_cutoff_locked: boolean
 }
 
 export interface AdjustmentKind {

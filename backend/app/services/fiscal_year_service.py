@@ -47,6 +47,13 @@ def next_fiscal_year(db: Session, fiscal_year: FiscalYear) -> FiscalYear | None:
     )
 
 
+def following_fiscal_year(db: Session, fiscal_year: FiscalYear) -> FiscalYear | None:
+    """The year that starts the day after ``fiscal_year`` ends. A later year with a gap
+    before it is not the following one: the closing creates the year in between."""
+    year = next_fiscal_year(db, fiscal_year)
+    return year if year is not None and year.start_date == fiscal_year.end_date + timedelta(days=1) else None
+
+
 # ---------------------------------------------------------------------------
 # balances
 # ---------------------------------------------------------------------------

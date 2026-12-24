@@ -153,7 +153,7 @@ export default function ClosedView({ overview, onChanged }: Props) {
   const dividendError =
     parsedDividend === null || parsedDividend < 0
       ? 'Skriv ett belopp, till exempel 50 000 eller 50 000,00. Skriv 0 om det inte blir någon utdelning.'
-      : base && parsedDividend > base.free_equity
+      : base && parsedDividend > 0 && parsedDividend > base.free_equity
         ? 'Utdelningen kan inte vara större än det fria egna kapitalet.'
         : null
   const dividend = parsedDividend ?? 0
