@@ -15,6 +15,7 @@ Modern, self-hosted bookkeeping system for Swedish businesses with full BAS kont
 - Balance sheet, income statement, general ledger, aging analysis and cash flow
 - SIE4 import/export for integration with other accounting software
 - AI bookkeeping assistant powered by Ollama (local LLM)
+- MCP server that lets Claude and other AI clients read the books and suggest how to book something
 - Multi-user authentication with role-based access
 - Backup and restore of the whole system (database dump + all documents, migrated on restore), with GUI, scheduler and CLI
 - Per-company export/import archives for moving a company between installations
@@ -70,6 +71,7 @@ docker compose exec backend alembic upgrade head
 | [Bokio Import](docs/BOKIO_IMPORT.md) | Migrating a company from Bokio |
 | [Compliance](docs/COMPLIANCE.md) | Bokföringslagen rules enforced: reversals, period locks, gaps, audit log |
 | [VAT Report](docs/VAT_REPORT.md) | How the momsdeklaration boxes and the eSKD file are derived from BAS accounts |
+| [MCP Server](mcp-server/README.md) | Connecting Claude or another AI client (in Swedish) |
 | [Roadmap](docs/ROADMAP.md) | Feature roadmap and future plans |
 | [Contributing](CONTRIBUTING.md) | CI pipeline, code style, and contribution guidelines |
 
@@ -169,6 +171,7 @@ reknir/
 │   │   └── main.py       # FastAPI app
 │   ├── alembic/          # Database migrations
 │   └── requirements.txt
+├── mcp-server/           # MCP server for AI clients such as Claude
 ├── docs/                 # Documentation
 ├── backups/              # Database backup storage
 ├── scripts/              # Utility scripts

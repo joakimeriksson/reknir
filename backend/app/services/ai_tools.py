@@ -106,7 +106,7 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "get_company_info",
-            "description": "Hämta information om företaget: namn, organisationsnummer, momsstatus, bokföringsmetod, räkenskapsår, betalningsinformation.",
+            "description": "Hämta företagets förutsättningar: bolagsform, momsregistrering och momsperiod, bokföringsmetod, räkenskapsår, låst period, standardkonton, obetalda fakturor, deadlines och de regler som gäller för just det här företaget.",
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },

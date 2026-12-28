@@ -41,6 +41,7 @@ reknir/
 │   │   ├── types/            # TypeScript typer
 │   │   └── App.tsx           # Huvudapplikation
 │   └── package.json
+├── mcp-server/               # MCP-server för AI som Claude (se mcp-server/README.md)
 ├── receipts/                 # Utläggskvitton
 ├── invoices/                 # Fakturabilagor
 ├── uploads/                  # Uppladdade filer (logotyper)
@@ -69,7 +70,7 @@ Under onboarding när ett företag skapas:
 2. Användaren skapar första räkenskapsåret: `POST /api/fiscal-years/`
 3. Användaren väljer om BAS-kontoplanen ska importeras:
    - **JA**: `POST /api/companies/{id}/seed-bas?fiscal_year_id={fy_id}`
-     - Systemet skapar 43 BAS-konton knutna till räkenskapsåret
+     - Systemet skapar 61 BAS-konton knutna till räkenskapsåret
      - Alla konton får `opening_balance = 0` och `current_balance = 0`
      - Standardkonton initialiseras automatiskt: `POST /api/companies/{id}/initialize-defaults`
      - Konteringsmallar skapas: `POST /api/companies/{id}/seed-templates`
@@ -148,7 +149,7 @@ som IB, så det som redan bokförts i det nya året ligger kvar.
 - `POST /api/companies/{id}/seed-bas?fiscal_year_id={fy_id}` - Importera BAS-kontoplan för specifikt räkenskapsår
 
 #### Kontoplan (BAS)
-- Import av BAS-kontoplan (svensk standard, 43 konton)
+- Import av BAS-kontoplan (svensk standard, 61 konton)
 - Kontohantering med typer baserade på BAS-strukturen:
   - **ASSET** (1xxx) - Tillgångar
   - **EQUITY_LIABILITY** (2xxx) - Eget kapital och skulder
@@ -467,6 +468,17 @@ Skrivverktyg öppnar befintliga formulär (InvoiceForm, VerificationForm, etc.) 
 
 **Routes:**
 - `/system-settings` — Systeminställningar (fliken "AI-assistent", admin)
+
+**Företagets förutsättningar för en AI:**
+`services/ai_context_service.py` och `GET /api/companies/{id}/ai-context` samlar bolagsform, moms, bokföringsmetod,
+räkenskapsår, låst period, standardkonton, obetalda fakturor, deadlines och reglerna i klartext (`rules`) för just det
+företaget. Chatten (`get_company_info`) och MCP-servern använder samma svar. En ny regel läggs in här, inte i en prompt.
+Ett personnummer (enskild firma) lämnas aldrig ut.
+
+**MCP-server (`mcp-server/`):**
+Låter Claude och andra AI-program läsa bokföringen, över HTTP på `/mcp` eller med stdio. Eget paket och egen container,
+eftersom MCP-paketet kräver nyare beroenden än backend. Den har bara läsverktyg, hämtar allt från REST-API:et med nyckeln
+som följde med frågan och sparar inget. Se `mcp-server/README.md` för anslutning, verktyg, guider och tester.
 
 ### 14. Anläggningsregister
 Inventarier, datorer, bilar och maskiner med avskrivningsplan. Koden finns i `services/fixed_asset_service.py`

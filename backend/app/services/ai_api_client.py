@@ -32,7 +32,7 @@ class AIAPIClient:
     # --- Read operations ---
 
     async def get_company(self, company_id: int) -> dict:
-        return await self._get(f"/api/companies/{company_id}")
+        return await self._get(f"/api/companies/{company_id}/ai-context")
 
     async def list_fiscal_years(self, company_id: int) -> list:
         return await self._get("/api/fiscal-years/", params={"company_id": company_id})

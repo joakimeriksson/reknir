@@ -1,0 +1,46 @@
+# The MCP server's tests against a real Reknir with an empty database of its own.
+# Nothing is published and nothing is kept:
+#   docker compose -f mcp-server/docker-compose.test.yml up --build --exit-code-from tests
+#   docker compose -f mcp-server/docker-compose.test.yml down --volumes
+name: reknir-mcp-contract
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: reknir
+      POSTGRES_PASSWORD: reknir
+      POSTGRES_DB: reknir
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U reknir"]
+      interval: 1s
+      retries: 60
+
+  backend:
+    build: ../backend
+    environment:
+      DATABASE_URL: postgresql://reknir:reknir@postgres:5432/reknir
+      SECRET_KEY: only-for-tests
+    tmpfs: /app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mcp:
+    build: .
+    environment:
+      REKNIR_API_URL: http://backend:8000
+      MCP_ALLOWED_HOSTS: mcp
+    depends_on:
+      - backend
+
+  tests:
+    build:
+      context: .
+      target: test
+    environment:
+      REKNIR_API_URL: http://backend:8000
+      MCP_URL: http://mcp:8080/mcp
+    depends_on:
+      - mcp

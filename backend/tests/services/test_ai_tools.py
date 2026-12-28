@@ -92,6 +92,13 @@ def test_supplier_invoice_statuses_are_those_of_the_api(run, two_years):
         assert result["success"], result
 
 
+def test_company_info_has_the_rules_for_the_company(run, two_years):
+    company, (_, year) = two_years
+    result, _ = run("get_company_info", {}, company, year)
+    assert result["success"], result
+    assert result["data"]["vat"]["registered"] is True and result["data"]["rules"]
+
+
 def test_verifications_can_be_searched(run, two_years):
     company, (_, year) = two_years
     result, _ = run("list_verifications", {"search": "2025-09", "account_number": 2611}, company, year)

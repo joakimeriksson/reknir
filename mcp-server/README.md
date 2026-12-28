@@ -1,130 +1,118 @@
-# Reknir MCP Server
+# Reknirs MCP-server
 
-MCP (Model Context Protocol) server för Reknir bokföringssystem. Låter AI-assistenter (som Claude) interagera med Reknir för att automatisera bokföringsuppgifter.
+Låter en AI som Claude läsa ett företags bokföring i Reknir, så att den kan svara på frågor och föreslå hur något ska bokföras. MCP är den standard som Claude och andra AI-program använder för att ansluta till andra system.
 
-## Användningsområden
+**Verktygen kan bara läsa.** De kan inte bokföra, ändra eller ta bort något.
 
-- 📸 **Fakturascanning** - Ladda upp fakturabilder, AI läser och lägger in dem automatiskt
-- 📊 **Bokföringsfrågor** - "Hur mycket moms har jag betalat i Q3?"
-- 🤖 **Automatisk kategorisering** - AI föreslår rätt kontokoder
-- 📝 **Snabb inmatning** - "Lägg in en faktura från Elgiganten för 2499 kr..."
+## Vad AI:n får veta
 
-## Installation
+Först hämtar den företagets förutsättningar: aktiebolag eller enskild firma, momsregistrerat eller inte, momsperiod, kontant- eller faktureringsmetoden, räkenskapsår, låst period och deadlines. Med följer reglerna i klartext för just det företaget. Reknirs inbyggda AI-chatt använder samma underlag.
 
-### 1. Installera beroenden
+| Verktyg | Gör |
+|---|---|
+| `get_company_context` | Företagets förutsättningar och regler |
+| `get_guide` | Arbetsgång för kvitto, leverantörsfaktura, kundfaktura, månadsavstämning och momskontroll |
+| `find_similar_bookings` | Hur liknande köp har bokförts förut |
+| `search_accounts`, `get_account_ledger` | Kontoplan och huvudbok för ett konto |
+| `search_verifications`, `get_verification` | Verifikationer |
+| `search_invoices`, `get_invoice` | Kund- och leverantörsfakturor |
+| `search_contacts`, `list_expenses` | Kunder, leverantörer och utlägg |
+| `get_report` | Resultat, balans, saldobalans, resultat per månad, moms och obetalda fakturor |
+| `list_documents`, `get_document` | Uppladdade kvitton och fakturor, som bild och text |
+
+Guiderna finns också som färdiga prompter i program som stödjer det.
+
+## Innan du ansluter
+
+- **Det AI:n läser skickas till företaget bakom AI:n**, till exempel Anthropic. Det gäller även kvitton och kundnamn. En enskild firmas organisationsnummer är ett personnummer och lämnas därför utanför företagets förutsättningar, men det kan stå på fakturor och i filnamn.
+- Nyckeln ger bara tillgång till de företag du väljer. Ha en nyckel per AI, så att du kan spärra den för sig.
+
+### Skapa en nyckel
+
+1. Öppna **Användare** i Reknir och välj **Skapa bot-konto**.
+2. Välj behörigheten **Läsa** och vilka företag nyckeln gäller. Då kan nyckeln inte heller ändra något om den används på annat sätt än genom MCP-servern.
+3. Kopiera nyckeln. Den börjar med `rknr_` och visas bara en gång.
+
+Spärra nyckeln på samma sida. Det gäller direkt.
+
+## Anslut
+
+Servern startar tillsammans med resten av Reknir (`docker compose up -d`):
+
+| Miljö | Adress |
+|---|---|
+| Produktion | `APP_URL` följt av `/mcp`, till exempel `https://reknir.example.com/mcp` |
+| Utveckling | `http://localhost:8090/mcp` (porten ställs in med `MCP_PORT`) |
+
+### Claude Code
 
 ```bash
-cd mcp-server
-pip install -e .
+claude mcp add --transport http reknir https://reknir.example.com/mcp --header "Authorization: Bearer rknr_..."
 ```
 
-### 2. Konfigurera miljövariabler
+### Claude på webben och i mobilen
 
-```bash
-cp .env.example .env
-# Redigera .env med rätt REKNIR_API_URL och COMPANY_ID
-```
+Claude måste kunna nå Reknir från internet med HTTPS, till exempel genom Cloudflare-tunneln i [docs/CLOUDFLARE.md](../docs/CLOUDFLARE.md).
 
-### 3. Starta servern (för testning)
+1. Öppna **Inställningar → Anslutningar** (Connectors) på claude.ai och lägg till en egen anslutning.
+2. Ange adressen som slutar på `/mcp`.
+3. Lägg till huvudet `Authorization` med värdet `Bearer rknr_...`.
 
-```bash
-python -m src.server
-```
+Det är inte provat än om anslutningen med nyckel också fungerar i mobilappen.
 
-### 4. Integrera med Claude Desktop
+En fil som du lägger i chatten kommer inte till Reknir. Ladda upp kvittot i Reknir om det ska sparas som underlag.
 
-Lägg till i din Claude Desktop konfiguration (`~/Library/Application Support/Claude/claude_desktop_config.json` på Mac):
+### Ett program på samma dator
+
+Program som startar servern själva, till exempel Claude Desktop, använder stdio. Installera med `pip install ./mcp-server` (Python 3.11 eller senare) och ange:
 
 ```json
 {
   "mcpServers": {
     "reknir": {
-      "command": "python",
-      "args": ["-m", "src.server"],
-      "cwd": "/absolute/path/to/reknir/mcp-server",
+      "command": "reknir-mcp",
       "env": {
-        "REKNIR_API_URL": "http://localhost:8000",
-        "REKNIR_COMPANY_ID": "1"
+        "REKNIR_API_URL": "https://reknir.example.com",
+        "REKNIR_API_KEY": "rknr_..."
       }
     }
   }
 }
 ```
 
-## Tillgängliga verktyg
+## Prova
 
-### Leverantörer
-- `find_supplier` - Hitta leverantör (org.nr, namn)
-- `create_supplier` - Skapa ny leverantör
-- `list_suppliers` - Lista alla leverantörer
+- "Vad gäller för mitt företag när jag bokför?"
+- "Hur ska jag bokföra kvittot som jag laddade upp i går?"
+- "Vilka kundfakturor är förfallna?"
+- "Stäm av november med mig."
 
-### Fakturor
-- `create_supplier_invoice` - Skapa leverantörsfaktura med rader
-- `list_supplier_invoices` - Lista fakturor
-- `register_invoice` - Bokför faktura
-- `mark_invoice_paid` - Markera som betald
+## Om det inte fungerar
 
-### Konton
-- `list_accounts` - Lista alla konton
-- `search_accounts` - Sök konto (nummer, namn, typ)
-- `get_account_balance` - Hämta kontosaldo
+| Svar | Orsak |
+|---|---|
+| 401 | Nyckeln saknas, är felskriven eller spärrad |
+| 421 `Invalid Host header` | Adressen är inte den i `APP_URL`. Lägg till den i `MCP_ALLOWED_HOSTS`, till exempel `192.168.1.100,reknir.local` |
+| 403 `Invalid Origin header` | En annan webbplats försöker nå servern |
+| 503 | Reknirs backend svarar inte |
 
-### Företag
-- `get_company_info` - Hämta företagsinformation
-- `list_companies` - Lista alla företag
+## För utvecklare
 
-## Exempel: Fakturascanning
+Servern är ett eget Python-paket med en egen container, eftersom MCP-paketet kräver nyare beroenden än backend. All data hämtas med Reknirs REST-API och den nyckel som följde med frågan. Servern sparar varken nycklar eller data, och reglerna för vem som får se vad finns bara i backend.
 
+| Fil | Innehåll |
+|---|---|
+| `src/reknir_mcp/server.py` | Instruktioner till AI:n och registrering av verktygen |
+| `src/reknir_mcp/tools.py` | Verktygen |
+| `src/reknir_mcp/guides/` | Guiderna |
+| `src/reknir_mcp/api.py` | Anrop till Reknir och felmeddelanden |
+| `src/reknir_mcp/http.py` | Kontroll av nyckel och adress |
+| `src/reknir_mcp/documents.py` | Kvitton och PDF:er till bild och text |
+| `backend/app/services/ai_context_service.py` | Företagets förutsättningar och regler |
+
+Testerna kör alla verktyg mot en riktig Reknir med en egen, tom databas:
+
+```bash
+docker compose -f mcp-server/docker-compose.test.yml up --build --exit-code-from tests
+docker compose -f mcp-server/docker-compose.test.yml down --volumes
 ```
-Du: *laddar upp bild på faktura*
-Lägg in denna faktura i Reknir
-
-Claude: Jag läser fakturan och ser:
-- Leverantör: Kontorsmaterial AB (556789-1234)
-- Fakturanr: 12345
-- Datum: 2024-11-10
-- Rader:
-  * Papper A4: 450 kr + 112.50 moms
-  * Pennor: 150 kr + 37.50 moms
-- Total: 750 kr
-
-Ska jag lägga in den?
-
-Du: Ja!
-
-Claude: [Använder MCP-verktyg]
-✓ Leverantör hittad (ID: 23)
-✓ Faktura skapad (INV-12345)
-✓ Rader tillagda (konto 6071 - Kontorsmaterial)
-✓ Bokförd!
-
-Klar! Leverantörsskuld 750 kr registrerad.
-```
-
-## Utveckling
-
-Projektstruktur:
-```
-mcp-server/
-├── src/
-│   ├── server.py          # Huvudserver
-│   ├── client.py          # Reknir API-klient
-│   └── tools/             # MCP-verktyg
-│       ├── suppliers.py
-│       ├── invoices.py
-│       ├── accounts.py
-│       └── companies.py
-├── pyproject.toml         # Python dependencies
-├── README.md
-└── .env.example
-```
-
-## Krav
-
-- Python 3.10+
-- Reknir backend (körs på http://localhost:8000)
-- Claude Desktop (för användning)
-
-## Licens
-
-Samma som Reknir huvudprojekt
