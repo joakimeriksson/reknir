@@ -528,6 +528,8 @@ def test_a_duplicate_booked_meanwhile_has_to_be_seen_first(db_session, desk):
     assert d.get(proposal)["preview"]["fingerprint"] == seen["fingerprint"]
     d.approve(d.propose("verification", {**PURCHASE, "description": "Samma köp"}))
     assert "Läs igenom det igen" in d.act(proposal, "approve", seen, expect=409)
+    # The next request has a session of its own. SQLite gives the ids that were rolled back once more
+    db_session.expunge_all()
     assert "Kan redan vara bokfört: A2" in problems(d.get(proposal))
     d.approve(proposal)  # the person has seen it now, and decides
     assert len(booked(db_session, d.company_id)) == 3
