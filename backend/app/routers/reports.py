@@ -753,6 +753,7 @@ async def export_vat_report_xml(
 def get_monthly_statistics(
     company_id: int = Query(..., description="Company ID"),
     year: int = Query(..., description="Year (e.g., 2024)"),
+    _: None = Depends(verify_company_access),
     db: Session = Depends(get_db),
 ):
     """

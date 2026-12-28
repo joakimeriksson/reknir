@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
 from app.database import get_db
-from app.dependencies import get_current_active_user, oauth2_scheme, require_admin
+from app.dependencies import get_current_active_user, oauth2_scheme, require_admin, verify_company_access
 from app.models.ai_assistant import AISettings, AIUpload, ChatMessage, ChatSession
 from app.models.attachment import Attachment, AttachmentStatus
 from app.models.user import User
@@ -48,6 +48,14 @@ def _require_ai_enabled(db: Session) -> AISettings:
     if not settings.ai_enabled:
         raise HTTPException(status_code=503, detail="AI assistant is disabled")
     return settings
+
+
+async def _get_upload(db: Session, upload_id: int, current_user: User) -> AIUpload:
+    upload = db.query(AIUpload).filter(AIUpload.id == upload_id).first()
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    await verify_company_access(upload.company_id, current_user, db)
+    return upload
 
 
 # --- Health & Settings ---
@@ -123,6 +131,7 @@ async def chat(
     db: Session = Depends(get_db),
 ):
     _require_ai_enabled(db)
+    await verify_company_access(request.company_id, current_user, db)
 
     async def event_generator():
         async for event in ai_chat_service.stream_chat_response(
@@ -171,6 +180,7 @@ async def upload_file(
     company_id: int = Query(...),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_active_user),
+    _: None = Depends(verify_company_access),
     db: Session = Depends(get_db),
 ):
     _require_ai_enabled(db)
@@ -209,9 +219,7 @@ async def get_upload(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    upload = db.query(AIUpload).filter(AIUpload.id == upload_id).first()
-    if not upload:
-        raise HTTPException(status_code=404, detail="Upload not found")
+    upload = await _get_upload(db, upload_id, current_user)
 
     file_path = AI_UPLOADS_DIR / upload.storage_filename
     if not file_path.exists():
@@ -233,9 +241,7 @@ async def copy_upload_to_attachment(
     """Copy an AI upload to a real bookkeeping attachment (server-side file copy)."""
     from app.services.attachment_service import ATTACHMENTS_DIR
 
-    upload = db.query(AIUpload).filter(AIUpload.id == upload_id).first()
-    if not upload:
-        raise HTTPException(status_code=404, detail="Upload not found")
+    upload = await _get_upload(db, upload_id, current_user)
 
     src_path = AI_UPLOADS_DIR / upload.storage_filename
     if not src_path.exists():
