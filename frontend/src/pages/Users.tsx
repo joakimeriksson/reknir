@@ -17,6 +17,18 @@ interface User {
   created_at: string
 }
 
+type AccessLevel = 'read' | 'propose' | 'full'
+
+const ACCESS_LEVELS: { value: AccessLevel; label: string; description: string }[] = [
+  { value: 'read', label: 'Läsa', description: 'Kan läsa de företag du väljer, men inte ändra något.' },
+  {
+    value: 'propose',
+    label: 'Läsa och föreslå',
+    description: 'Kan också lägga förslag. Inget bokförs förrän någon har godkänt det i Reknir.',
+  },
+  { value: 'full', label: 'Full behörighet', description: 'Kan bokföra och ändra direkt, utan att någon godkänner.' },
+]
+
 interface ServiceAccount {
   id: number
   full_name: string
@@ -25,6 +37,9 @@ interface ServiceAccount {
   is_active: boolean
   is_service_account: boolean
   owner_id: number | null
+  access_level: AccessLevel
+  company_ids: number[]
+  api_key_last_used_at: string | null
   created_at: string
 }
 
@@ -56,6 +71,7 @@ export default function Users() {
   const [serviceAccounts, setServiceAccounts] = useState<ServiceAccount[]>([])
   const [showCreateBotModal, setShowCreateBotModal] = useState(false)
   const [newBotName, setNewBotName] = useState('')
+  const [newBotLevel, setNewBotLevel] = useState<AccessLevel>('read')
   const [createdApiKey, setCreatedApiKey] = useState<string | null>(null)
   const [showApiKey, setShowApiKey] = useState(false)
   const [rotatedApiKey, setRotatedApiKey] = useState<{ id: number; key: string } | null>(null)
@@ -110,10 +126,14 @@ export default function Users() {
   const handleCreateServiceAccount = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const response = await api.post('/auth/service-accounts', { full_name: newBotName })
+      const response = await api.post('/auth/service-accounts', {
+        full_name: newBotName,
+        access_level: newBotLevel,
+      })
       setCreatedApiKey(response.data.api_key)
       setShowApiKey(true)
       setNewBotName('')
+      setNewBotLevel('read')
       loadServiceAccounts()
     } catch (error) {
       alert(getErrorMessage(error, 'Kunde inte skapa bot-konto'))
@@ -127,6 +147,16 @@ export default function Users() {
       loadServiceAccounts()
     } catch (error) {
       alert(getErrorMessage(error, 'Kunde inte inaktivera bot-konto'))
+    }
+  }
+
+  const handleChangeLevel = async (account: ServiceAccount, level: AccessLevel) => {
+    if (level === 'full' && !confirm(`Ska ${account.full_name} kunna bokföra och ändra utan att någon godkänner?`)) return
+    try {
+      await api.patch(`/auth/service-accounts/${account.id}`, { access_level: level })
+      loadServiceAccounts()
+    } catch (error) {
+      showToast(getErrorMessage(error, 'Kunde inte ändra behörigheten'), 'error')
     }
   }
 
@@ -188,6 +218,7 @@ export default function Users() {
         { role: selectedRole }
       )
       loadUserCompanies(selectedUser.id)
+      loadServiceAccounts()
       setSelectedCompanyId(null)
     } catch (error) {
       showToast(getErrorMessage(error, 'Failed to grant access'), 'error')
@@ -202,6 +233,7 @@ export default function Users() {
       if (selectedUser) {
         loadUserCompanies(selectedUser.id)
       }
+      loadServiceAccounts()
     } catch (error) {
       showToast(getErrorMessage(error, 'Failed to revoke access'), 'error')
     }
@@ -389,7 +421,9 @@ export default function Users() {
           <thead className="bg-gray-50">
             <tr>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Bot</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Skapad</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Behörighet</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Företag</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Senast använd</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Åtgärder</th>
             </tr>
@@ -397,7 +431,7 @@ export default function Users() {
           <tbody className="bg-white divide-y divide-gray-200">
             {serviceAccounts.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-gray-500">
+                <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
                   Inga bot-konton skapade ännu.
                 </td>
               </tr>
@@ -411,12 +445,35 @@ export default function Users() {
                       </div>
                       <div className="ml-4">
                         <div className="text-sm font-medium text-gray-900">{sa.full_name}</div>
-                        <div className="text-xs text-gray-400">ID: {sa.id}</div>
+                        <div className="text-xs text-gray-400">
+                          Skapad {new Date(sa.created_at).toLocaleDateString('sv-SE')}
+                        </div>
                       </div>
                     </div>
                   </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <select
+                      value={sa.access_level}
+                      onChange={(e) => handleChangeLevel(sa, e.target.value as AccessLevel)}
+                      disabled={!sa.is_active}
+                      aria-label={`Behörighet för ${sa.full_name}`}
+                      title={ACCESS_LEVELS.find((l) => l.value === sa.access_level)?.description}
+                      className="text-sm border border-gray-300 rounded-lg px-2 py-1 disabled:opacity-50"
+                    >
+                      {ACCESS_LEVELS.map((level) => (
+                        <option key={level.value} value={level.value}>{level.label}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-6 py-4 text-sm text-gray-500">
+                    {sa.company_ids.length > 0
+                      ? sa.company_ids.map((id) => companies.find((c) => c.id === id)?.name ?? `Företag ${id}`).join(', ')
+                      : <span className="text-amber-700">Inget valt</span>}
+                  </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {new Date(sa.created_at).toLocaleDateString('sv-SE')}
+                    {sa.api_key_last_used_at
+                      ? new Date(`${sa.api_key_last_used_at}Z`).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
+                      : 'Aldrig'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span
@@ -540,6 +597,27 @@ export default function Users() {
                       Ett beskrivande namn som visas i granskningsloggen.
                     </p>
                   </div>
+                  <fieldset>
+                    <legend className="block text-sm font-medium text-gray-700 mb-1">Behörighet</legend>
+                    <div className="space-y-2">
+                      {ACCESS_LEVELS.map((level) => (
+                        <label key={level.value} className="flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="access_level"
+                            value={level.value}
+                            checked={newBotLevel === level.value}
+                            onChange={() => setNewBotLevel(level.value)}
+                            className="mt-1"
+                          />
+                          <span>
+                            <span className="block text-sm text-gray-900">{level.label}</span>
+                            <span className="block text-xs text-gray-500">{level.description}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <div className="flex gap-3 mt-6">
                     <button
                       type="submit"

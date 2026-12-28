@@ -517,6 +517,7 @@ def load_archive(
                 is_service_account=row.is_service_account,
                 owner_id=owner_id,
                 api_key_hash=row.api_key_hash,
+                access_level=row.access_level,
                 created_at=_naive(row.created_at),
                 updated_at=_naive(row.updated_at),
             )

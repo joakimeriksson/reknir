@@ -650,6 +650,7 @@ def export_archive(
                     is_service_account=bool(getattr(u, "is_service_account", False)),
                     owner_email=user_emails.get(getattr(u, "owner_id", None)),
                     api_key_hash=(getattr(u, "api_key_hash", None) if include_credentials else None),
+                    access_level=u.access_level,
                     created_at=u.created_at,
                     updated_at=u.updated_at,
                 )

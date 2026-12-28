@@ -90,6 +90,7 @@ class UserRow(ArchiveModel):
     is_service_account: bool = False
     owner_email: str | None = None  # owning user of a service account
     api_key_hash: str | None = None  # only with includes_credentials
+    access_level: Literal["read", "propose", "full"] = "full"  # of a service account; older archives had no levels
     created_at: Timestamp
     updated_at: Timestamp
 

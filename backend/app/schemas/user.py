@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -141,10 +142,21 @@ class CompanyAccessRequest(BaseModel):
 # ==================== Service Account Schemas ====================
 
 
+# read: only read. propose: also leave proposals for a person to approve. full: everything the companies allow.
+AccessLevel = Literal["read", "propose", "full"]
+
+
 class ServiceAccountCreate(BaseModel):
     """Schema for creating a service account"""
 
     full_name: str = Field(..., min_length=1, max_length=200, description="Descriptive name, e.g. 'MCP Bot'")
+    access_level: AccessLevel = "read"
+
+
+class ServiceAccountUpdate(BaseModel):
+    """Schema for changing what a service account may do"""
+
+    access_level: AccessLevel
 
 
 class ServiceAccountResponse(BaseModel):
@@ -157,6 +169,9 @@ class ServiceAccountResponse(BaseModel):
     is_active: bool
     is_service_account: bool
     owner_id: int | None
+    access_level: AccessLevel
+    company_ids: list[int]
+    api_key_last_used_at: datetime | None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -2,25 +2,49 @@
 Dependency functions for authentication and authorization
 """
 
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.user import CompanyUser, User
 from app.services import audit_service
-from app.services.auth_service import decode_access_token
+from app.services.auth_service import API_KEY_PREFIX, decode_access_token, find_by_api_key, note_api_key_use
 
 # OAuth2 scheme for token extraction
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
-async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _check_access_level(request: Request, service_account: User) -> None:
+    """Stop a key with limited access from anything but reading.
+
+    Every endpoint that needs login goes through ``get_current_user``, so this holds
+    for new endpoints too.
     """
-    Dependency to get the current authenticated user from JWT token
+    if service_account.access_level == "full":
+        return
+    if request.method not in READ_METHODS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API-nyckeln får inte ändra något i Reknir. Behörigheten ställs in under Användare.",
+        )
+    # An invitation is a link that creates a user, who would not have the limits of the key
+    if request.url.path.startswith("/api/invitations"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API-nyckeln får inte läsa inbjudningar.")
+
+
+async def get_current_user(
+    request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
+) -> User:
+    """
+    Dependency to get the current authenticated user from a JWT token or an API key
 
     Args:
-        token: JWT token from Authorization header
+        request: The request, for the access level of service accounts
+        token: JWT token or API key from the Authorization header
         db: Database session
 
     Returns:
@@ -28,6 +52,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = De
 
     Raises:
         HTTPException 401: If token is invalid or user not found
+        HTTPException 403: If the access level of a service account does not allow the request
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -35,15 +60,17 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = De
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    # Decode token
-    token_data = decode_access_token(token)
-    if token_data is None:
-        raise credentials_exception
-
-    # Get user from database
-    user = db.query(User).filter(User.id == token_data.user_id).first()
+    if token.startswith(API_KEY_PREFIX):
+        user = find_by_api_key(db, token)
+    else:
+        token_data = decode_access_token(token)
+        user = db.query(User).filter(User.id == token_data.user_id).first() if token_data else None
     if user is None:
         raise credentials_exception
+
+    if user.is_service_account:
+        _check_access_level(request, user)
+        note_api_key_use(db, user)
 
     audit_service.current_user_email.set(user.email)
     return user

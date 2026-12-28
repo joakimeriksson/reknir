@@ -27,6 +27,9 @@ class User(Base):
     is_service_account = Column(Boolean, default=False, nullable=False)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     api_key_hash = Column(String(255), nullable=True, unique=True)
+    # What the API key may do: "read", "propose" or "full" (enforced in app.dependencies)
+    access_level = Column(String(20), nullable=False, default="full", server_default="full")
+    api_key_last_used_at = Column(DateTime, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -37,6 +40,10 @@ class User(Base):
         "CompanyUser", back_populates="user", foreign_keys="CompanyUser.user_id", cascade="all, delete-orphan"
     )
     owner = relationship("User", remote_side=[id], foreign_keys=[owner_id])
+
+    @property
+    def company_ids(self) -> list[int]:
+        return sorted(access.company_id for access in self.company_access)
 
     def __repr__(self):
         return f"<User {self.email} (admin={self.is_admin}, service_account={self.is_service_account})>"

@@ -292,6 +292,26 @@ first use. Admins can also deactivate/reactivate users and grant or remove the a
 role via `PATCH /api/auth/users/{id}`; an admin can never deactivate themselves or
 remove their own admin role.
 
+## Service Accounts (API keys)
+
+A service account ("bot-konto") lets a program, such as the MCP server, use Reknir without a password.
+An administrator creates it under **Användare** and picks its companies and its access level:
+
+| Level | `access_level` | May do |
+|---|---|---|
+| Läsa | `read` | Read its companies, change nothing |
+| Läsa och föreslå | `propose` | Also leave proposals, which a person approves in Reknir |
+| Full behörighet | `full` | Everything a user can do in its companies |
+
+- The key is shown once. Send it as `Authorization: Bearer rknr_...` with every request.
+- The level is checked in `get_current_user` and so applies to every endpoint. A key below `full` can only
+  read, and cannot read invitations, since their links create users.
+- Changing the level, rotating the key and deactivating the account take effect at once.
+- Keys are stored as SHA-256. Keys made before version 038 of the database are stored with bcrypt and have to be
+  exchanged once at `POST /api/auth/token/api-key`; after that they work directly too. Those accounts keep `full`.
+
+---
+
 ## Implementation Summary
 
 ### Protected Endpoints
