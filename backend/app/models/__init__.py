@@ -11,6 +11,7 @@ from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invitation import Invitation
 from app.models.invoice import Invoice, InvoiceLine, SupplierInvoice, SupplierInvoiceLine
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
+from app.models.proposal import Proposal, ProposalAttachment, UploadLink
 from app.models.user import CompanyUser, User
 from app.models.verification import TransactionLine, Verification
 from app.models.year_end_closing import (
@@ -42,6 +43,9 @@ __all__ = [
     "InvoiceLine",
     "SupplierInvoice",
     "SupplierInvoiceLine",
+    "Proposal",
+    "ProposalAttachment",
+    "UploadLink",
     "DefaultAccount",
     "FiscalYear",
     "FixedAsset",

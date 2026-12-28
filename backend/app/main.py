@@ -24,11 +24,13 @@ from app.routers import (
     invitations,
     invoices,
     posting_templates,
+    proposals,
     reports,
     sie4,
     supplier_invoices,
     suppliers,
     system,
+    upload_links,
     verifications,
     year_end_closing,
 )
@@ -95,6 +97,10 @@ app.include_router(expenses.router, prefix="/api/expenses", tags=["expenses"])
 
 # Attachment management
 app.include_router(attachments.router, prefix="/api/attachments", tags=["attachments"])
+
+# Proposals from an AI, and the links it hands out for uploading receipts
+app.include_router(proposals.router, prefix="/api/proposals", tags=["proposals"])
+app.include_router(upload_links.router, prefix="/api/upload-links", tags=["upload-links"])
 
 # Fixed asset register (anläggningsregister)
 app.include_router(fixed_assets.router, prefix="/api/fixed-assets", tags=["fixed-assets"])

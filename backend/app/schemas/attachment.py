@@ -43,6 +43,7 @@ class AttachmentListItem(BaseModel):
     status: AttachmentStatus
     created_at: datetime
     links: list[AttachmentLinkItem] = []
+    proposal_id: int | None = None  # a proposal that waits to be approved
 
     model_config = ConfigDict(from_attributes=True)
 

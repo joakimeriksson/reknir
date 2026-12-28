@@ -97,7 +97,7 @@ def create_expense_verification(
     db.add(credit_line)
     payable_account.current_balance -= expense.amount
 
-    db.commit()
+    db.flush()
     db.refresh(verification)
 
     return verification
@@ -188,7 +188,7 @@ def create_expense_payment_verification(
     db.add(credit_line)
     bank_account.current_balance -= expense.amount
 
-    db.commit()
+    db.flush()
     db.refresh(verification)
 
     return verification

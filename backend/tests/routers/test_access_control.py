@@ -27,6 +27,8 @@ PUBLIC_ROUTES = {
     ("POST", "/api/auth/password-reset/{token}"),
     ("GET", "/api/invitations/validate/{token}"),
     ("POST", "/api/invitations/accept/{token}"),
+    ("GET", "/api/upload-links/{token}"),  # the token is the permission: one file, once, within 15 minutes
+    ("POST", "/api/upload-links/{token}"),
     ("GET", "/api/system/info"),  # tells the frontend whether to show the setup wizard
     ("GET", "/api/companies/bas-accounts"),  # the general BAS chart, no company data
 }

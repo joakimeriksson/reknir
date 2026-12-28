@@ -21,7 +21,7 @@ from app.models.default_account import DefaultAccountType
 from app.models.expense import Expense, ExpenseStatus
 from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, InvoiceStatus, PaymentStatus, SupplierInvoice
-from app.services import company_forms, deadline_service, default_account_service, ledger_service
+from app.services import company_forms, deadline_service, default_account_service, ledger_service, proposal_service
 from app.services.account_service import BAS_ACCOUNT_NAMES
 
 BASIS_LABELS = {
@@ -66,7 +66,7 @@ class _Chart:
         bas_name = BAS_ACCOUNT_NAMES[number]
         name = self.names.get(number)
         if name is None:
-            return f"{number} {bas_name} (kontot saknas i kontoplanen och måste läggas upp först)"
+            return f"{number} {bas_name} (kontot saknas än i kontoplanen)"
         if name.casefold() != bas_name.casefold():
             return f"{number} {bas_name} (heter ”{name}” i kontoplanen)"
         return f"{number} {bas_name}"
@@ -141,15 +141,16 @@ def _vat_rules(company: Company) -> list[str]:
         return [
             "Företaget är inte momsregistrerat. Momsen på inköp får inte dras av: hela beloppet inklusive moms är "
             "kostnaden, och konto 264x används inte.",
-            "Kundfakturor ska ha 0 % moms och säga att försäljningen är undantagen från moms. Moms som ändå har "
-            "tagits ut på en faktura måste betalas in till Skatteverket.",
+            "Kundfakturor ska ha 0 % moms, konto 3004 Försäljning inom Sverige, momsfri och en text om att försäljningen "
+            "är undantagen från moms. Moms som ändå har tagits ut på en faktura måste betalas in till Skatteverket.",
         ]
     return [
         f"Företaget är momsregistrerat och redovisar moms {VAT_PERIOD_LABELS[company.vat_reporting_period]}.",
         "Ingående moms dras av bara när underlaget visar momsen och köpet hör till en momspliktig verksamhet. "
         "Räkna aldrig fram en moms som inte står på underlaget.",
         "Köp från ett annat EU-land utan svensk moms ger omvänd betalningsskyldighet: företaget räknar själv ut svensk "
-        "utgående moms (ruta 30–32) och drar av den (ruta 48). Utländsk moms får aldrig dras av som svensk.",
+        "utgående moms (ruta 30–32) och drar av den (ruta 48). För 25 % är det debet 4515 för varor eller 4535 för "
+        "tjänster, debet 2645 och kredit 2614. Utländsk moms får aldrig dras av som svensk.",
     ]
 
 
@@ -212,6 +213,10 @@ def build(db: Session, company: Company, *, today: date | None = None) -> dict:
     )
     if waiting:
         attention.append(f"{waiting} utlägg väntar på att bli godkända eller betalda.")
+
+    proposals = proposal_service.counts(db, company.id)["pending"]
+    if proposals:
+        attention.append(f"{proposals} förslag väntar på att en person godkänner dem under Förslag i Reknir.")
 
     deadlines = [
         d.as_dict()

@@ -63,6 +63,7 @@ from app.services import (
     fixed_asset_service,
     ledger_service,
     ne_mapping,
+    reverse_charge,
     tax_accounts,
     tax_rates,
 )
@@ -1585,8 +1586,12 @@ def _invoice_lines(
     net_by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
     vat_by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
     lines = inv.invoice_lines if customer else inv.supplier_invoice_lines
+    eu = not customer and not vat_is_cost and reverse_charge.is_eu(inv.vat_type)
+    purchases = []
     for line in lines:
         number = _account_number(db, line.account_id)
+        if number is None and eu:
+            number = reverse_charge.purchase_account(inv.vat_type, line.vat_rate)
         if number is None:
             if customer:
                 account = default_account_service.get_revenue_account_for_vat_rate(
@@ -1596,6 +1601,7 @@ def _invoice_lines(
             else:
                 number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT, 6570)
         net_by_account[number] += _kr_ore(_d(line.net_amount) * ratio)
+        purchases.append((number, _kr_ore(_d(line.net_amount) * ratio), line.vat_rate))
         vat = _kr_ore(_d(line.vat_amount) * ratio)
         if vat and vat_is_cost and not customer:
             net_by_account[number] += vat
@@ -1608,6 +1614,10 @@ def _invoice_lines(
             else:
                 vat_number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.VAT_INCOMING_25, 2640)
             vat_by_account[vat_number] += vat
+    if eu:
+        # all of it adds up to zero, so it can go with the VAT lines
+        for number, amount in reverse_charge.postings(inv.vat_type, purchases):
+            vat_by_account[number] += amount
     return net_by_account, vat_by_account
 
 
@@ -1727,7 +1737,7 @@ def _cutoff_lines(
         lines += [PostingLine(n, credit=v) for n, v in sorted(vats.items())]
     else:
         lines = [PostingLine(n, debit=v) for n, v in sorted(nets.items())]
-        lines += [PostingLine(n, debit=v) for n, v in sorted(vats.items())]
+        lines += [PostingLine.signed(n, v) for n, v in sorted(vats.items())]
         lines.append(PostingLine(ledger_account, credit=amount))
     return lines
 

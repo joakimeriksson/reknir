@@ -320,6 +320,7 @@ class SupplierInvoiceRow(ArchiveModel):
     payment_verification_id: int | None = None
     created_at: Timestamp
     updated_at: Timestamp
+    vat_type: str = "domestic"
     lines: list[SupplierInvoiceLineRow]
     payments: list[PaymentRow]
 

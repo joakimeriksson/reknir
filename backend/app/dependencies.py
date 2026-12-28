@@ -17,6 +17,13 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 
+# What a key may do with proposals: make them and take them back. A person approves, changes or rejects them.
+PROPOSING = {
+    ("POST", "/api/proposals/"),
+    ("POST", "/api/proposals/{proposal_id}/withdraw"),
+    ("POST", "/api/upload-links/"),
+}
+
 
 def _check_access_level(request: Request, service_account: User) -> None:
     """Stop an API key from what it may not do.
@@ -30,6 +37,14 @@ def _check_access_level(request: Request, service_account: User) -> None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="API-nycklar får inte läsa eller skapa inbjudningar."
         )
+    proposing = (request.method, route) in PROPOSING
+    if route.startswith("/api/proposals") and request.method not in READ_METHODS and not proposing:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Förslag godkänns, ändras och avslås av en person i Reknir, aldrig med en API-nyckel.",
+        )
+    if proposing and service_account.access_level in ("propose", "full"):
+        return
     if service_account.access_level != "full" and request.method not in READ_METHODS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

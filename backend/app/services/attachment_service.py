@@ -3,7 +3,9 @@ import uuid
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
 
+from app.models.attachment import Attachment, AttachmentStatus
 from app.services.storage import ATTACHMENTS_DIR
 
 # Storage configuration: see app.services.storage
@@ -130,3 +132,23 @@ def validate_upload(file: UploadFile) -> str:
         )
 
     return mime_type
+
+
+async def store_upload(db: Session, company_id: int, file: UploadFile, user_id: int) -> Attachment:
+    """Validate and save an uploaded file. It is not linked to anything yet. Does not commit."""
+    mime_type = validate_upload(file)
+    storage_filename = generate_storage_filename(file.filename)
+    size_bytes, checksum = await save_file(file, storage_filename)
+    attachment = Attachment(
+        company_id=company_id,
+        original_filename=file.filename,
+        storage_filename=storage_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        checksum_sha256=checksum,
+        status=AttachmentStatus.UPLOADED,
+        created_by=user_id,
+    )
+    db.add(attachment)
+    db.flush()
+    return attachment

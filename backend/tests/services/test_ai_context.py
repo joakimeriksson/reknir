@@ -53,7 +53,7 @@ def test_rules_follow_form_vat_and_method(db_session, make, form, registered, ba
     assert ("Faktureringsmetoden" in text) is (basis == AccountingBasis.ACCRUAL)
     # a cash company without VAT is not told about a VAT period
     assert ("Momsen hör till" in text) is (registered and basis == AccountingBasis.CASH)
-    assert "saknas i kontoplanen" not in text  # the chart new companies get has every account in the rules
+    assert "saknas än i kontoplanen" not in text  # the chart new companies get has every account in the rules
 
 
 def test_accounts_offered_match_the_settings(db_session, make):
@@ -74,7 +74,7 @@ def test_a_chart_that_differs_from_bas_is_pointed_out(db_session, make):
     db_session.commit()
     text = rules(db_session, company)
     assert "2013 Övriga egna uttag (heter ”Överkursfond” i kontoplanen)" in text
-    assert "2018 Övriga egna insättningar (kontot saknas i kontoplanen" in text
+    assert "2018 Övriga egna insättningar (kontot saknas än i kontoplanen" in text
 
 
 def test_personal_identity_number_is_left_out(client, auth_headers, make):

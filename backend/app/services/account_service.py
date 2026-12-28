@@ -8,11 +8,16 @@ from the number.
 
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
+
 from sqlalchemy.orm import Session
 
 from app.models.account import Account, AccountType
 
-# BAS 2024 names of the accounts the closing and the asset register may create.
+# BAS 2024 names of accounts that may be created when something is booked on them,
+# besides those of the chart that a new company starts with.
 BAS_ACCOUNT_NAMES: dict[int, str] = {
     1019: "Ackumulerade avskrivningar på balanserade utgifter",
     1029: "Ackumulerade avskrivningar på koncessioner m.m.",
@@ -58,6 +63,8 @@ BAS_ACCOUNT_NAMES: dict[int, str] = {
     2440: "Leverantörsskulder",
     2512: "Beräknad inkomstskatt",
     2514: "Beräknad särskild löneskatt på pensionskostnader",
+    2624: "Utgående moms omvänd betalningsskyldighet, 12%",
+    2634: "Utgående moms omvänd betalningsskyldighet, 6%",
     2893: "Skulder till närstående personer, kortfristig del",
     2898: "Outtagen vinstutdelning",
     2920: "Upplupna semesterlöner",
@@ -65,7 +72,13 @@ BAS_ACCOUNT_NAMES: dict[int, str] = {
     2960: "Upplupna räntekostnader",
     2970: "Förutbetalda intäkter",
     2990: "Övriga upplupna kostnader och förutbetalda intäkter",
+    3004: "Försäljning inom Sverige, momsfri",
     3973: "Vinst vid avyttring av maskiner och inventarier",
+    4516: "Inköp av varor från annat EU-land, 12%",
+    4517: "Inköp av varor från annat EU-land, 6%",
+    4536: "Inköp av tjänster från annat EU-land, 12%",
+    4537: "Inköp av tjänster från annat EU-land, 6%",
+    4598: "Motkonto beräknad omvänd moms",
     4910: "Förändring av lager av råvaror",
     4920: "Förändring av lager av tillsatsmaterial och förnödenheter",
     4940: "Förändring av produkter i arbete",
@@ -124,12 +137,21 @@ def account_type_for_number(account_number: int) -> AccountType:
     return AccountType.COST_MISC
 
 
-def default_name(account_number: int) -> str:
-    if account_number in BAS_ACCOUNT_NAMES:
-        return BAS_ACCOUNT_NAMES[account_number]
+@lru_cache
+def _starting_chart() -> dict[int, str]:
+    file = Path(__file__).parent.parent / "data" / "bas_2024.json"
+    return {a["account_number"]: a["name"] for a in json.loads(file.read_text(encoding="utf-8"))["accounts"]}
+
+
+def bas_name(account_number: int) -> str | None:
+    """The BAS name, for the accounts Reknir knows about."""
     if is_periodiseringsfond_account(account_number):
         return "Periodiseringsfond"
-    return f"Konto {account_number}"
+    return BAS_ACCOUNT_NAMES.get(account_number) or _starting_chart().get(account_number)
+
+
+def default_name(account_number: int) -> str:
+    return bas_name(account_number) or f"Konto {account_number}"
 
 
 def find_account(db: Session, company_id: int, fiscal_year_id: int, account_number: int) -> Account | None:

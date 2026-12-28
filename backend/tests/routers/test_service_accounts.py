@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.routing import APIRoute
 
-from app.dependencies import get_current_user
+from app.dependencies import PROPOSING, get_current_user
 from app.main import app
 from app.models.company import Company
 from app.models.compliance import AuditLog
@@ -165,8 +165,10 @@ def _changing_routes():
 def test_limited_keys_cannot_change_anything(client, test_company, make_key, level):
     _, headers = make_key(test_company, access_level=level)
     routes = list(_changing_routes())
-    assert len(routes) > 80
+    assert len(routes) > 80 and set(routes) >= PROPOSING
     for method, path in routes:
+        if level == "propose" and (method, path) in PROPOSING:
+            continue  # see test_proposals.py
         url = re.sub(r"\{[^}]+\}", "1", path)
         response = client.request(method, url, headers=headers)
         assert response.status_code == 403, (method, path, response.status_code)
