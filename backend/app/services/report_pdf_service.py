@@ -1,13 +1,10 @@
 import os
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 from fastapi import HTTPException
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from weasyprint import HTML
 
 from app.models.account import Account, AccountType
 from app.models.company import Company
@@ -15,7 +12,7 @@ from app.models.customer import Customer, Supplier
 from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, SupplierInvoice
 from app.models.verification import TransactionLine, Verification
-from app.services.pdf_service import format_sek
+from app.services.pdf_service import render_pdf
 from app.services.storage import LOGOS_DIR
 
 # BAS 2024 account groupings for balance sheet
@@ -88,15 +85,8 @@ def _load_company_logo(company: Company) -> str | None:
 
 def _render_report_pdf(template_name: str, context: dict) -> bytes:
     """Render a report template to PDF bytes using WeasyPrint."""
-    template_dir = Path(__file__).parent.parent / "templates"
-    env = Environment(loader=FileSystemLoader(str(template_dir)))
-    env.filters["format_sek"] = format_sek
-
-    template = env.get_template(template_name)
-    html_content = template.render(**context)
-
     try:
-        return HTML(string=html_content).write_pdf()
+        return render_pdf(template_name, context)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}") from e
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader
-from weasyprint import HTML
+from weasyprint import HTML, default_url_fetcher
 
 from app.models.company import Company
 from app.models.customer import Customer
@@ -38,6 +38,22 @@ def format_sek(value: float | Decimal | int, decimals: int = 2) -> str:
     return formatted
 
 
+def _embedded_only(url: str, *args, **kwargs) -> dict:
+    """Let a PDF use what is inside it (the logo), but never read files on the server or addresses on the network."""
+    if not url.startswith("data:"):
+        raise ValueError("A PDF may not fetch anything from outside")
+    return default_url_fetcher(url, *args, **kwargs)
+
+
+def render_pdf(template_name: str, context: dict) -> bytes:
+    """A template as PDF. Names, descriptions and messages in it are text, never HTML."""
+    template_dir = Path(__file__).parent.parent / "templates"
+    env = Environment(loader=FileSystemLoader(str(template_dir)), autoescape=True)
+    env.filters["format_sek"] = format_sek
+    html_content = env.get_template(template_name).render(**context)
+    return HTML(string=html_content, url_fetcher=_embedded_only).write_pdf()
+
+
 def generate_invoice_pdf(invoice: Invoice, customer: Customer, company: Company) -> bytes:
     """
     Generate a PDF for a Swedish invoice
@@ -53,25 +69,6 @@ def generate_invoice_pdf(invoice: Invoice, customer: Customer, company: Company)
     import traceback
 
     try:
-        # Test with simple HTML first
-        simple_html = "<html><body><h1>Test PDF</h1></body></html>"
-
-        print("Attempting to create simple PDF...")
-        test_pdf = HTML(string=simple_html)
-        print("HTML object created successfully")
-
-        test_bytes = test_pdf.write_pdf()
-        print(f"Simple PDF generated: {len(test_bytes)} bytes")
-
-        # Now try with template
-        template_dir = Path(__file__).parent.parent / "templates"
-        print(f"Template directory: {template_dir}")
-
-        env = Environment(loader=FileSystemLoader(str(template_dir)))
-        env.filters["format_sek"] = format_sek
-        template = env.get_template("invoice_template.html")
-        print("Template loaded successfully")
-
         # Check for company logo
         logo_data = None
         if company.logo_filename:
@@ -86,14 +83,10 @@ def generate_invoice_pdf(invoice: Invoice, customer: Customer, company: Company)
                     mime_type = "image/png" if extension == "png" else "image/jpeg"
                     logo_data = f"data:{mime_type};base64,{logo_data}"
 
-        html_content = template.render(invoice=invoice, customer=customer, company=company, company_logo=logo_data)
-        print(f"Template rendered: {len(html_content)} chars")
-
-        # Generate PDF
-        pdf_bytes = HTML(string=html_content).write_pdf()
-        print(f"Invoice PDF generated: {len(pdf_bytes)} bytes")
-
-        return pdf_bytes
+        return render_pdf(
+            "invoice_template.html",
+            {"invoice": invoice, "customer": customer, "company": company, "company_logo": logo_data},
+        )
     except Exception as e:
         print(f"PDF generation error: {str(e)}")
         print(traceback.format_exc())
