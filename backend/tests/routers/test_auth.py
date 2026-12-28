@@ -9,6 +9,8 @@ Covers:
 - Protected endpoint access
 """
 
+import time
+
 
 class TestUserRegistration:
     """Tests for POST /api/auth/register
@@ -301,3 +303,11 @@ class TestAdminEndpoints:
         response = client.get("/api/auth/users")
         if response.status_code != 404:
             assert response.status_code == 401
+
+
+def test_a_hostile_content_type_does_not_hang_the_server(client):
+    """python-multipart before 0.0.7 takes longer and longer: 3 seconds for this one, years for twice as many."""
+    header = 'application/x-www-form-urlencoded; !="' + "\\" * 36
+    started = time.perf_counter()
+    client.post("/api/auth/login", content=b"username=a", headers={"Content-Type": header})
+    assert time.perf_counter() - started < 1

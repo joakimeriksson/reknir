@@ -12,7 +12,7 @@ psycopg2-binary==2.9.9
 
 # Utils
 python-dotenv==1.0.0
-python-multipart==0.0.6
+python-multipart==0.0.37
 
 # PDF Generation
 weasyprint==62.3
