@@ -149,10 +149,11 @@ def update_fiscal_year(
                 detail="Året är stängt genom bokslutet. Använd Öppna igen i bokslutet, så rättas bokslutets poster.",
             )
         # once the year-end closing manages the year, the flag changes through it so the two stay in step
-        if closing is not None and closing.status == ClosingStatus.CLOSED_ELSEWHERE:
+        # a year closed before the year-end closing existed has no closing on record
+        if fiscal_year.is_closed and (closing is None or closing.status == ClosingStatus.CLOSED_ELSEWHERE):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Året är markerat som stängt under Bokslut. En administratör öppnar det igen där.",
+                detail="Året är stängt. En administratör öppnar det igen under Bokslut.",
             )
         if closing is not None:
             raise HTTPException(

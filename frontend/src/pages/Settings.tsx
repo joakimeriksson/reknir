@@ -32,7 +32,7 @@ const COMPANY_TABS: { id: CompanyTab; label: string }[] = [
 export default function SettingsPage() {
   const { selectedCompany, setSelectedCompany, loadCompanies } = useCompany()
   const { showToast } = useToast()
-  const { selectedFiscalYear, setSelectedFiscalYear } = useFiscalYear()
+  const { selectedFiscalYear, setSelectedFiscalYear, loadFiscalYears } = useFiscalYear()
   const navigate = useNavigate()
   const [closingStatuses, setClosingStatuses] = useState<Record<number, YearClosingStatus>>({})
   const [allAccounts, setAllAccounts] = useState<Account[]>([])
@@ -530,6 +530,7 @@ export default function SettingsPage() {
       await yearEndApi.markClosed(fy.id, 'Bokslut gjort i annat program')
       showToast(`${fy.label} är markerat som stängt`, 'success')
       await loadData()
+      if (selectedCompany) await loadFiscalYears(selectedCompany.id)
     } catch (error) {
       showToast(getErrorMessage(error, 'Kunde inte markera året som stängt'), 'error')
     } finally {

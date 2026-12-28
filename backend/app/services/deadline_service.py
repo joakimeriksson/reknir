@@ -173,7 +173,7 @@ def _annual_deadlines(form: CompanyForm | None, fy: FiscalYear) -> list[tuple[st
     end = fy.end_date
     if form == CompanyForm.LIMITED_COMPANY:
         return [
-            ("ink2", f"Inkomstdeklaration 2 för {fy.label}", ink2_due_date(end)),
+            ("ink2", f"Inkomstdeklaration 2 för {fy.label} (elektroniskt)", ink2_due_date(end)),
             (
                 "annual_report",
                 f"Årsredovisning {fy.label} till Bolagsverket",

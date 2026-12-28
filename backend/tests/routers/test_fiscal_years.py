@@ -208,10 +208,10 @@ class TestCloseFiscalYear:
 
 
 class TestReopenFiscalYear:
-    """Tests for reopening fiscal years via PATCH /api/fiscal-years/{id}"""
+    """A closed year is reopened under Bokslut by an admin, not via PATCH /api/fiscal-years/{id}"""
 
-    def test_reopen_fiscal_year_success(self, client, auth_headers, test_company):
-        """Successfully reopen a closed fiscal year."""
+    def test_closed_year_is_not_reopened_by_patch(self, client, auth_headers, test_company):
+        """Also a year without a closing on record."""
         # Create and close
         create_response = client.post(
             "/api/fiscal-years/",
@@ -231,14 +231,14 @@ class TestReopenFiscalYear:
             headers=auth_headers,
         )
 
-        # Reopen via PATCH
+        # Try to reopen via PATCH
         response = client.patch(
             f"/api/fiscal-years/{fy_id}",
             json={"is_closed": False},
             headers=auth_headers,
         )
-        assert response.status_code == 200
-        assert response.json()["is_closed"] is False
+        assert response.status_code == 400 and "administratör" in response.json()["detail"]
+        assert client.get(f"/api/fiscal-years/{fy_id}", headers=auth_headers).json()["is_closed"] is True
 
 
 class TestDeleteFiscalYear:

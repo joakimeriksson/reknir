@@ -30,9 +30,17 @@ way SIE files and other programs (Bokio, Fortnox) number vouchers.
 Nothing can be posted with a transaction date on or before `locked_through`:
 manual verifications, invoice and payment postings, expenses and reversals all
 check `ledger_service.assert_period_open` and answer 403. Locking also sets
-`locked=true` on the verifications up to that date. A lock only moves forward;
-every lock is kept as history. In the UI: **Rapporter → Momsrapport → Lås
+`locked=true` on the verifications up to that date. This call only moves the lock
+forward; every lock is kept as history. In the UI: **Rapporter → Momsrapport → Lås
 perioden** (pre-filled with the period's last day) and **Företagsinställningar → Räkenskapsår**.
+
+An administrator can move the lock back when a correction must be dated in a locked
+period, for example in a year that was reopened:
+
+    POST /api/companies/{id}/period-locks/move-back   {"locked_through": "2024-12-31", "reason": "..."}
+
+It is a new row with the reason, so the history shows both. Closed years stay closed.
+A correction that changes declared VAT needs a new VAT return.
 
 There is one exception: the year-end closing. Its entries are dated the last day of
 a fiscal year, and their reversals the first day of the next. They pass a lock on

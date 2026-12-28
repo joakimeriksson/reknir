@@ -29,9 +29,12 @@ export function FiscalYearProvider({ children }: { children: ReactNode }) {
       // Preserve user's selection if it's still valid, otherwise auto-select
       if (years.length > 0) {
         setSelectedFiscalYear((prev) => {
-          // If user has a selection and it's still in the list, keep it
-          if (prev && years.some((fy) => fy.id === prev.id)) {
-            return prev
+          // If user has a selection and it's still in the list, keep it. The new copy is
+          // used only when something changed (e.g. the year was closed or reopened), so
+          // that pages do not reload for nothing.
+          const same = prev && years.find((fy) => fy.id === prev.id)
+          if (same) {
+            return JSON.stringify(same) === JSON.stringify(prev) ? prev : same
           }
           // Otherwise, select current fiscal year or most recent one
           const current = years.find((fy) => fy.is_current)
