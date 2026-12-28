@@ -1,10 +1,12 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_user_company_ids, verify_company_access
+from app.models.account import Account
 from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
@@ -70,6 +72,14 @@ def list_fiscal_years(
     fiscal_years = (
         db.query(FiscalYear).filter(FiscalYear.company_id == company_id).order_by(FiscalYear.year.desc()).all()
     )
+    counts = dict(
+        db.query(Account.fiscal_year_id, func.count(Account.id))
+        .filter(Account.company_id == company_id)
+        .group_by(Account.fiscal_year_id)
+        .all()
+    )
+    for fiscal_year in fiscal_years:
+        fiscal_year.account_count = counts.get(fiscal_year.id, 0)
 
     return fiscal_years
 

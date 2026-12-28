@@ -8,6 +8,7 @@ import pytest
 
 from app.models.fiscal_year import FiscalYear
 from app.models.fixed_asset import FixedAsset
+from app.models.verification import Verification
 from app.services import deadline_service, invoice_service, ledger_service
 from app.services import fixed_asset_service as fas
 from app.services.ledger_service import PeriodLockedError, PostingLine
@@ -218,3 +219,41 @@ def test_year_closed_elsewhere_stays_closed_while_the_next_year_is(
     db_session.commit()
     r = client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=admin_auth_headers)
     assert r.status_code == 200, r.text
+
+
+def test_year_closed_before_reknir_had_closing_can_be_reopened(
+    client,
+    auth_headers,
+    admin_auth_headers,
+    db_session,
+    ab,  # noqa: F811
+):
+    company, fy = ab
+    # closed, but with no closing on record
+    fy.is_closed = True
+    db_session.commit()
+    before = db_session.query(Verification).filter_by(company_id=company.id).count()
+    overview = client.get(_url(fy), headers=auth_headers).json()
+    assert overview["status"] == "closed_elsewhere" and overview["can_reopen"] is True
+
+    assert client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=auth_headers).status_code == 403
+    r = client.post(_url(fy, "/reopen"), json={"reason": " "}, headers=admin_auth_headers)
+    assert r.status_code == 400
+    assert client.get(_url(fy), headers=auth_headers).json()["status"] == "closed_elsewhere"
+
+    r = client.post(_url(fy, "/reopen"), json={"reason": "Resultatet var inte bokfört"}, headers=admin_auth_headers)
+    assert r.status_code == 200, r.text
+    opened = r.json()["overview"]
+    assert opened["status"] == "in_progress" and opened["fiscal_year"]["is_closed"] is False
+    assert [e["reason"] for e in opened["events"]] == ["Resultatet var inte bokfört"]
+    assert db_session.query(Verification).filter_by(company_id=company.id).count() == before
+
+    _prepare(client, auth_headers, fy)
+    _complete(client, auth_headers, fy)
+    assert client.get(_url(fy), headers=auth_headers).json()["status"] == "completed"
+
+
+def test_year_that_was_never_closed_cannot_be_reopened(client, admin_auth_headers, ab):  # noqa: F811
+    _, fy = ab
+    r = client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=admin_auth_headers)
+    assert r.status_code == 404

@@ -8,6 +8,11 @@ Covers:
 - Date validation
 """
 
+from datetime import date
+
+from app.models.account import Account, AccountType
+from app.models.fiscal_year import FiscalYear
+
 
 class TestCreateFiscalYear:
     """Tests for POST /api/fiscal-years/"""
@@ -293,3 +298,25 @@ class TestDeleteFiscalYear:
         # Verify it's gone
         get_response = client.get(f"/api/fiscal-years/{fy_id}", headers=auth_headers)
         assert get_response.status_code == 404
+
+
+def test_listed_years_carry_their_own_account_count(client, auth_headers, db_session, test_company_with_fiscal_year):
+    """The settings page shows it, and warns with it before a year is deleted."""
+    company, fy = test_company_with_fiscal_year
+    empty = FiscalYear(
+        company_id=company.id, year=2026, label="2026", start_date=date(2026, 1, 1), end_date=date(2026, 12, 31)
+    )
+    db_session.add(empty)
+    for number in (1930, 2010, 3001):
+        db_session.add(
+            Account(
+                company_id=company.id,
+                fiscal_year_id=fy.id,
+                account_number=number,
+                name=str(number),
+                account_type=AccountType.ASSET,
+            )
+        )
+    db_session.commit()
+    years = client.get(f"/api/fiscal-years/?company_id={company.id}", headers=auth_headers).json()
+    assert {y["label"]: y["account_count"] for y in years} == {"2025": 3, "2026": 0}
