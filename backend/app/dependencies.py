@@ -19,21 +19,24 @@ READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 def _check_access_level(request: Request, service_account: User) -> None:
-    """Stop a key with limited access from anything but reading.
+    """Stop an API key from what it may not do.
 
     Every endpoint that needs login goes through ``get_current_user``, so this holds
     for new endpoints too.
     """
-    if service_account.access_level == "full":
-        return
-    if request.method not in READ_METHODS:
+    route = request.scope["route"].path
+    # An invitation is a link that creates a user, who would not have the limits of the key
+    if route.startswith("/api/invitations"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="API-nycklar får inte läsa eller skapa inbjudningar."
+        )
+    if service_account.access_level != "full" and request.method not in READ_METHODS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="API-nyckeln får inte ändra något i Reknir. Behörigheten ställs in under Användare.",
         )
-    # An invitation is a link that creates a user, who would not have the limits of the key
-    if request.url.path.startswith("/api/invitations"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API-nyckeln får inte läsa inbjudningar.")
+    if (request.method, route) == ("DELETE", "/api/companies/{company_id}"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API-nycklar får inte radera företag.")
 
 
 async def get_current_user(

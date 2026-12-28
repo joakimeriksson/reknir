@@ -26,7 +26,12 @@ const ACCESS_LEVELS: { value: AccessLevel; label: string; description: string }[
     label: 'Läsa och föreslå',
     description: 'Kan också lägga förslag. Inget bokförs förrän någon har godkänt det i Reknir.',
   },
-  { value: 'full', label: 'Full behörighet', description: 'Kan bokföra och ändra direkt, utan att någon godkänner.' },
+  {
+    value: 'full',
+    label: 'Full behörighet',
+    description:
+      'Kan göra det mesta en användare kan i företagen: bokföra, ändra inställningar, låsa perioder och göra bokslut. Ingen behöver godkänna. Välj bara för egna skript, inte för en AI.',
+  },
 ]
 
 interface ServiceAccount {
@@ -151,7 +156,7 @@ export default function Users() {
   }
 
   const handleChangeLevel = async (account: ServiceAccount, level: AccessLevel) => {
-    if (level === 'full' && !confirm(`Ska ${account.full_name} kunna bokföra och ändra utan att någon godkänner?`)) return
+    if (level === 'full' && !confirm(`Ska ${account.full_name} kunna bokföra, ändra inställningar och göra bokslut utan att någon godkänner?`)) return
     try {
       await api.patch(`/auth/service-accounts/${account.id}`, { access_level: level })
       loadServiceAccounts()

@@ -8,6 +8,7 @@ from fastapi.routing import APIRoute
 
 from app.dependencies import get_current_user
 from app.main import app
+from app.models.company import Company
 from app.models.compliance import AuditLog
 from app.models.customer import Customer
 from app.models.invitation import Invitation
@@ -161,7 +162,7 @@ def test_limited_keys_cannot_change_anything(client, test_company, make_key, lev
         url = re.sub(r"\{[^}]+\}", "1", path)
         response = client.request(method, url, headers=headers)
         assert response.status_code == 403, (method, path, response.status_code)
-        assert "API-nyckeln" in response.json()["detail"], (method, path)
+        assert "API-nyck" in response.json()["detail"], (method, path)
     assert _customers(client, test_company, headers) == 200
 
 
@@ -188,7 +189,16 @@ def test_level_is_only_for_service_accounts(client, test_user, admin_auth_header
     assert response.status_code == 404
 
 
-def test_limited_keys_cannot_read_invitations(client, db_session, test_company, test_user, make_key, auth_headers):
+def test_no_key_can_delete_a_company(client, db_session, test_company, make_key, admin_auth_headers):
+    url = f"/api/companies/{test_company.id}"
+    for level in ("read", "propose", "full"):
+        _, headers = make_key(test_company, access_level=level)
+        assert client.delete(url, headers=headers).status_code == 403
+    assert db_session.get(Company, test_company.id) is not None
+    assert client.delete(url, headers=admin_auth_headers).status_code == 204
+
+
+def test_no_key_can_use_invitations(client, db_session, test_company, test_user, make_key, auth_headers):
     """The invitation holds a link that creates a user, who would not have the limits of the key."""
     db_session.add(
         Invitation(
@@ -200,8 +210,11 @@ def test_limited_keys_cannot_read_invitations(client, db_session, test_company, 
     )
     db_session.commit()
     url = f"/api/invitations/company/{test_company.id}"
-    for level in ("read", "propose"):
+    for level in ("read", "propose", "full"):
         _, headers = make_key(test_company, access_level=level)
         response = client.get(url, headers=headers)
         assert response.status_code == 403 and "hemlig" not in response.text
+        body = {"company_id": test_company.id, "role": "user"}
+        assert client.post("/api/invitations/", json=body, headers=headers).status_code == 403
+    assert db_session.query(Invitation).count() == 1
     assert client.get(url, headers=auth_headers).status_code == 200
