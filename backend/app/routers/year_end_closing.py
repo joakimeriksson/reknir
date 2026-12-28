@@ -419,8 +419,10 @@ async def reopen_closing(
 ):
     """Admin: open a closed year again. The closing entries are reversed in both years."""
     fiscal_year, company = await _context(db, fiscal_year_id, current_user)
-    closing = _closing(db, fiscal_year)
     with _errors(db):
+        closing = service.get_for_reopen(db, fiscal_year)
+        if closing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bokslutet är inte påbörjat")
         result = service.reopen(db, company, fiscal_year, closing, current_user, body.reason)
         db.commit()
     return {**result, "overview": service.overview(db, company, fiscal_year, current_user)}

@@ -68,6 +68,8 @@ export interface FiscalYear {
   end_date: string
   is_closed: boolean
   is_current: boolean
+  /** Accounts in the year's chart; only set when the years are listed */
+  account_count?: number | null
 }
 
 export interface Account {

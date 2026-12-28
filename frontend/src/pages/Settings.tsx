@@ -32,12 +32,11 @@ const COMPANY_TABS: { id: CompanyTab; label: string }[] = [
 export default function SettingsPage() {
   const { selectedCompany, setSelectedCompany, loadCompanies } = useCompany()
   const { showToast } = useToast()
-  const { selectedFiscalYear, setSelectedFiscalYear } = useFiscalYear()
+  const { selectedFiscalYear, setSelectedFiscalYear, loadFiscalYears } = useFiscalYear()
   const navigate = useNavigate()
   const [closingStatuses, setClosingStatuses] = useState<Record<number, YearClosingStatus>>({})
   const [allAccounts, setAllAccounts] = useState<Account[]>([])
   const [fiscalYears, setFiscalYears] = useState<FiscalYear[]>([])
-  const [accountCountsByFiscalYear, setAccountCountsByFiscalYear] = useState<Record<number, number>>({})
   const [templates, setTemplates] = useState<PostingTemplate[]>([])
   const [showCreateTemplate, setShowCreateTemplate] = useState(false)
   const [editingTemplate, setEditingTemplate] = useState<PostingTemplate | null>(null)
@@ -130,20 +129,6 @@ export default function SettingsPage() {
       setLoading(true)
       const fiscalYearsRes = await fiscalYearApi.list(selectedCompany.id).catch(() => ({ data: [] }))
       setFiscalYears(fiscalYearsRes.data)
-
-      // Load account counts for each fiscal year (for the fiscal year tab)
-      const accountCounts: Record<number, number> = {}
-      await Promise.all(
-        fiscalYearsRes.data.map(async (fy: FiscalYear) => {
-          try {
-            const accountsRes = await accountApi.list(selectedCompany.id, fy.id)
-            accountCounts[fy.id] = accountsRes.data.length
-          } catch {
-            accountCounts[fy.id] = 0
-          }
-        })
-      )
-      setAccountCountsByFiscalYear(accountCounts)
 
       // Year-end closing status per fiscal year
       const statuses = await yearEndApi.statuses(selectedCompany.id).catch(() => ({ data: [] as YearClosingStatus[] }))
@@ -482,7 +467,7 @@ export default function SettingsPage() {
   }
 
   const handleDeleteFiscalYear = async (fiscalYearId: number, label: string) => {
-    const accountCount = accountCountsByFiscalYear[fiscalYearId] || 0
+    const accountCount = fiscalYears.find((fy) => fy.id === fiscalYearId)?.account_count ?? 0
     let confirmMessage = `Är du säker på att du vill radera räkenskapsåret "${label}"?`
 
     if (accountCount > 0) {
@@ -545,6 +530,7 @@ export default function SettingsPage() {
       await yearEndApi.markClosed(fy.id, 'Bokslut gjort i annat program')
       showToast(`${fy.label} är markerat som stängt`, 'success')
       await loadData()
+      if (selectedCompany) await loadFiscalYears(selectedCompany.id)
     } catch (error) {
       showToast(getErrorMessage(error, 'Kunde inte markera året som stängt'), 'error')
     } finally {
@@ -1558,7 +1544,7 @@ export default function SettingsPage() {
                       </span>
                     )}
                     <span className="px-2 py-0.5 text-xs font-medium bg-gray-50 text-gray-600 rounded">
-                      {accountCountsByFiscalYear[fy.id] || 0} konton
+                      {fy.account_count ?? 0} konton
                     </span>
                   </div>
                   <div className="text-sm text-gray-600 mt-1">

@@ -27,6 +27,11 @@ class PeriodLockCreate(BaseModel):
     note: str | None = Field(default=None, max_length=255)
 
 
+class PeriodLockMoveBack(BaseModel):
+    locked_through: date
+    reason: str = Field(..., max_length=200)
+
+
 class PeriodLockResponse(BaseModel):
     id: int
     locked_through: date

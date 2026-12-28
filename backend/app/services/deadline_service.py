@@ -9,8 +9,10 @@ or nyårsafton moves to the next working day (Skatteförfarandelagen 2 kap. 4 §
 Annual, depending on the company form (see company_forms; a company without a
 chosen form is judged from its organisation number):
 - Aktiebolag
-  - INK2 income tax return: 1 Nov / 15 Dec / 1 Mar / 1 Jul depending on the
-    month the fiscal year ends (Jan–Apr / May–Jun / Jul–Aug / Sep–Dec).
+  - INK2 income tax return: 1 Dec / 15 Jan / 1 Apr / 1 Aug depending on the
+    month the fiscal year ends (Jan–Apr / May–Jun / Jul–Aug / Sep–Dec), as listed
+    by Skatteverket. These are for electronic filing, which is what the SRU files
+    are for: one month after the law's own dates (Skatteförfarandelagen 32 kap. 2 §).
   - Årsredovisning to Bolagsverket: 7 months after the fiscal year end.
   - Årsstämma: within 6 months after the fiscal year end.
 - Enskild firma: Inkomstdeklaration 1 with the NE appendix, 2 May the year
@@ -152,13 +154,13 @@ def vat_periods(company: Company, year: int) -> list[tuple[str, date, date]]:
 def ink2_due_date(fy_end: date) -> date:
     m = fy_end.month
     if m <= 4:
-        due = date(fy_end.year, 11, 1)
+        due = date(fy_end.year, 12, 1)
     elif m <= 6:
-        due = date(fy_end.year, 12, 15)
+        due = date(fy_end.year + 1, 1, 15)
     elif m <= 8:
-        due = date(fy_end.year + 1, 3, 1)
+        due = date(fy_end.year + 1, 4, 1)
     else:
-        due = date(fy_end.year + 1, 7, 1)
+        due = date(fy_end.year + 1, 8, 1)
     return next_working_day(due)
 
 
@@ -171,7 +173,7 @@ def _annual_deadlines(form: CompanyForm | None, fy: FiscalYear) -> list[tuple[st
     end = fy.end_date
     if form == CompanyForm.LIMITED_COMPANY:
         return [
-            ("ink2", f"Inkomstdeklaration 2 för {fy.label}", ink2_due_date(end)),
+            ("ink2", f"Inkomstdeklaration 2 för {fy.label} (elektroniskt)", ink2_due_date(end)),
             (
                 "annual_report",
                 f"Årsredovisning {fy.label} till Bolagsverket",

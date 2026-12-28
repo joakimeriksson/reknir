@@ -30,8 +30,12 @@ export default function InvoiceDetail() {
 
   useEffect(() => {
     loadInvoice()
-    loadAccounts()
   }, [invoiceId, selectedCompany])
+
+  // The fiscal year is loaded after the company when the page is opened directly
+  useEffect(() => {
+    loadAccounts()
+  }, [selectedCompany, selectedFiscalYear])
 
   const loadInvoice = async () => {
     try {
