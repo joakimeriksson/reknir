@@ -93,7 +93,7 @@ def test_deadlines_follow_the_company_form(db_session, test_company_with_fiscal_
     company.company_form = CompanyForm.LIMITED_COMPANY
     db_session.commit()
     kinds = {d.kind: d.due for d in deadline_service.upcoming_deadlines(db_session, company, today=date(2026, 3, 1))}
-    assert kinds["ink2"] == date(2026, 7, 1) and kinds["annual_meeting"] == date(2026, 6, 30)
+    assert kinds["ink2"] == date(2026, 8, 3) and kinds["annual_meeting"] == date(2026, 6, 30)
     assert "ne" not in kinds
 
 

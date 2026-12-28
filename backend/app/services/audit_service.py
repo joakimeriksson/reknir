@@ -96,7 +96,7 @@ def _label(target) -> str:
     if isinstance(target, YearEndClosing):
         return f"bokslut räkenskapsår {target.fiscal_year_id}"
     if isinstance(target, PeriodLock):
-        return f"låst t.o.m. {target.locked_through}"
+        return f"låst t.o.m. {target.locked_through}" + (f" ({target.note})" if target.note else "")
     if isinstance(target, VerificationGapExplanation):
         return f"{target.series}{target.verification_number}"
     if isinstance(target, User | CompanyUser):

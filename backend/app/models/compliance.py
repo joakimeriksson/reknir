@@ -12,7 +12,8 @@ class PeriodLock(Base):
     """A company's books are locked through ``locked_through`` (inclusive).
 
     Every lock is a new row, so the history of who locked what and when stays.
-    The effective lock is the latest ``locked_through``.
+    The newest row is the one in effect. It is the latest date too, except after an
+    administrator has moved the lock back (``ledger_service.move_lock_back``).
     """
 
     __tablename__ = "period_locks"

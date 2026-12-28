@@ -6,8 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.models.account import Account
 from app.models.fiscal_year import FiscalYear
 from app.models.fixed_asset import FixedAsset
+from app.models.verification import Verification
 from app.services import deadline_service, invoice_service, ledger_service
 from app.services import fixed_asset_service as fas
 from app.services.ledger_service import PeriodLockedError, PostingLine
@@ -22,6 +24,10 @@ from tests.routers.test_year_end_closing import (  # noqa: F401  (ab is a fixtur
 )
 
 D = Decimal
+
+
+def _account_id(db, fy, number):
+    return db.query(Account).filter_by(fiscal_year_id=fy.id, account_number=number).one().id
 
 
 def _adjust(client, headers, fy, debit, credit, amount="500"):
@@ -218,3 +224,63 @@ def test_year_closed_elsewhere_stays_closed_while_the_next_year_is(
     db_session.commit()
     r = client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=admin_auth_headers)
     assert r.status_code == 200, r.text
+
+
+def test_year_closed_before_reknir_had_closing_can_be_reopened(
+    client,
+    auth_headers,
+    admin_auth_headers,
+    db_session,
+    ab,  # noqa: F811
+):
+    company, fy = ab
+    # closed, but with no closing on record
+    fy.is_closed = True
+    db_session.commit()
+    before = db_session.query(Verification).filter_by(company_id=company.id).count()
+    overview = client.get(_url(fy), headers=auth_headers).json()
+    assert overview["status"] == "closed_elsewhere" and overview["can_reopen"] is True
+
+    assert client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=auth_headers).status_code == 403
+    r = client.post(_url(fy, "/reopen"), json={"reason": " "}, headers=admin_auth_headers)
+    assert r.status_code == 400
+    assert client.get(_url(fy), headers=auth_headers).json()["status"] == "closed_elsewhere"
+
+    r = client.post(_url(fy, "/reopen"), json={"reason": "Resultatet var inte bokfört"}, headers=admin_auth_headers)
+    assert r.status_code == 200, r.text
+    opened = r.json()["overview"]
+    assert opened["status"] == "in_progress" and opened["fiscal_year"]["is_closed"] is False
+    assert [e["reason"] for e in opened["events"]] == ["Resultatet var inte bokfört"]
+    assert db_session.query(Verification).filter_by(company_id=company.id).count() == before
+
+    # the books are locked past the year: a correction needs the lock moved back
+    locks = f"/api/companies/{company.id}/period-locks"
+    assert client.post(locks, json={"locked_through": "2026-09-30"}, headers=auth_headers).status_code == 201
+    entry = {
+        "company_id": company.id,
+        "fiscal_year_id": fy.id,
+        "series": "A",
+        "transaction_date": "2025-12-31",
+        "description": "Rättelse",
+        "transaction_lines": [
+            {"account_id": _account_id(db_session, fy, 6110), "debit": "100", "credit": "0"},
+            {"account_id": _account_id(db_session, fy, 1930), "debit": "0", "credit": "100"},
+        ],
+    }
+    assert client.post("/api/verifications/", json=entry, headers=auth_headers).status_code == 403
+    r = client.post(
+        f"{locks}/move-back", json={"locked_through": "2024-12-31", "reason": "Rätta 2025"}, headers=admin_auth_headers
+    )
+    assert r.status_code == 201, r.text
+    assert client.post("/api/verifications/", json=entry, headers=auth_headers).status_code == 201
+
+    _prepare(client, auth_headers, fy, bank="401233")
+    _complete(client, auth_headers, fy)
+    assert client.get(_url(fy), headers=auth_headers).json()["status"] == "completed"
+    assert client.get(locks, headers=auth_headers).json()["locked_through"] == "2025-12-31"
+
+
+def test_year_that_was_never_closed_cannot_be_reopened(client, admin_auth_headers, ab):  # noqa: F811
+    _, fy = ab
+    r = client.post(_url(fy, "/reopen"), json={"reason": "Fel"}, headers=admin_auth_headers)
+    assert r.status_code == 404
