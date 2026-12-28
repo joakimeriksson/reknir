@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_user_company_ids, verify_company_access
 from app.models.account import Account
+from app.models.attachment import AttachmentLink, EntityType
 from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
@@ -190,6 +191,17 @@ def delete_fiscal_year(
                 f"{fiscal_year.label} är stängt genom bokslutet och kan inte tas bort. "
                 "Öppna det igen under Bokslut först."
             ),
+        )
+
+    documents = (
+        db.query(AttachmentLink)
+        .filter(AttachmentLink.entity_type == EntityType.FISCAL_YEAR, AttachmentLink.entity_id == fiscal_year_id)
+        .count()
+    )
+    if documents:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{fiscal_year.label} har {documents} sparade dokument. Ta bort dem under Bokslut först.",
         )
 
     # Detach verifications (set fiscal_year_id to NULL)

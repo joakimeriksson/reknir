@@ -410,6 +410,7 @@ def _check_references(data: CompanyData) -> None:
     for d in data.default_accounts:
         need(d.account_id in acc_ids, f"default account {d.account_type} references unknown account")
     targets = {"verification": ver_ids, "invoice": inv_ids, "supplier_invoice": sinv_ids, "expense": exp_ids}
+    targets["fiscal_year"] = {fy.id for fy in data.fiscal_years}
     for att in data.attachments:
         for link in att.links:
             need(link.entity_type in targets, f"attachment {att.id} has unknown entity type {link.entity_type}")
@@ -964,7 +965,13 @@ def _load_company(
     report.bump("expenses", len(data.expenses))
 
     # attachments + files
-    entity_maps = {"verification": ver_map, "invoice": inv_map, "supplier_invoice": sinv_map, "expense": exp_map}
+    entity_maps = {
+        "verification": ver_map,
+        "invoice": inv_map,
+        "supplier_invoice": sinv_map,
+        "expense": exp_map,
+        "fiscal_year": fy_map,
+    }
     for att in data.attachments:
         creator = user_id(att.created_by_email, f"{tag} attachment {att.id}", required=True)
         if creator is None:

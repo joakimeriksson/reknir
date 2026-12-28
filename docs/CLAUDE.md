@@ -643,6 +643,10 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
   markerad som inlämnad, när vinstdispositionen är bokförd eller när nästa år är stängt.
 - Om bokslutet gjorts i ett annat program (t.ex. ett importerat år) markeras året som stängt med `mark-closed`.
   Stängda år utan bokslut i Reknir öppnas igen av en administratör på samma sätt som andra år.
+- Dokument per räkenskapsår (`fiscal_year_documents.py`): undertecknad årsredovisning, inkomstdeklaration, årsbesked,
+  protokoll och övrigt. De är bilagor länkade till året (`EntityType.FISCAL_YEAR`), och länkens roll är typen. De kan
+  läggas till även när året är stängt. Från ett stängt år kan bara en administratör ta bort dem. Båda loggas i
+  behandlingshistoriken, och ett år med dokument kan inte raderas.
 - Stängda år är skrivskyddade. Verifikationer, konton och SIE4-import vägras. När bokslutet hanterar ett år
   ändras `is_closed` bara genom bokslutet, och ett år med slutfört bokslut kan inte tas bort.
 
@@ -666,6 +670,7 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
 - `PUT /api/fiscal-years/{id}/closing/filed` - Markera deklaration eller årsredovisning som inlämnad
 - `GET /api/fiscal-years/{id}/closing/declaration` - Deklarationsunderlag
 - `GET /api/fiscal-years/{id}/closing/declaration/sru/{info|blanketter}` - SRU-filer
+- `GET/POST /api/fiscal-years/{id}/documents`, `DELETE .../documents/{attachment_id}` - Årets dokument
 - `POST /api/fiscal-years/{id}/mark-closed` - Markera som stängt (bokslutet gjort i ett annat program)
 
 **Routes:**
@@ -887,7 +892,7 @@ docker compose exec backend alembic revision --autogenerate -m "beskrivning"
 ### Bilagor (Attachments)
 Systemet använder en generell attachment-hantering för alla typer av bilagor:
 - Hanteras via `/api/attachments/` endpoints
-- Kan länkas till verifikationer, leverantörsfakturor, utlägg etc.
+- Kan länkas till verifikationer, leverantörsfakturor, utlägg, räkenskapsår etc.
 - Format: JPG, JPEG, PNG, PDF, GIF
 - Unika filnamn: UUID
 

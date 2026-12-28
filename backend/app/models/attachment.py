@@ -25,6 +25,7 @@ class EntityType(str, enum.Enum):
     INVOICE = "invoice"
     EXPENSE = "expense"
     VERIFICATION = "verification"
+    FISCAL_YEAR = "fiscal_year"
 
 
 class AttachmentRole(str, enum.Enum):
@@ -35,6 +36,11 @@ class AttachmentRole(str, enum.Enum):
     SUPPORTING = "supporting"  # Supporting documentation
     CONTRACT = "contract"  # Contract/agreement
     ARCHIVED_PDF = "archived_pdf"  # Canonical snapshot at issuance - immutable
+    # Kinds of document on a fiscal year (SUPPORTING is used for anything else)
+    ANNUAL_REPORT = "annual_report"  # Signed årsredovisning or årsbokslut
+    TAX_RETURN = "tax_return"  # INK2 or NE as filed
+    YEAR_END_STATEMENT = "year_end_statement"  # Bank or tax account statement at year end
+    MEETING_MINUTES = "meeting_minutes"  # Minutes from the annual meeting
 
 
 class Attachment(Base):
@@ -71,7 +77,7 @@ class Attachment(Base):
 
 class AttachmentLink(Base):
     """
-    Links an attachment to an entity (supplier invoice, invoice, expense, verification).
+    Links an attachment to an entity (supplier invoice, invoice, expense, verification, fiscal year).
     Supports many-to-many: one attachment can be linked to multiple entities.
     """
 
