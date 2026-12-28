@@ -133,3 +133,15 @@ def test_verify_accepts_a_layout_1_backup_without_checksums(tmp_path):
 
     assert backup_service.verify_sql_backup(archive) == manifest
     assert backup_service.describe_backup(archive)["format"] == "sql"
+
+
+def test_no_backup_folder_means_no_backups(backup_env):
+    assert backup_service.list_backups() == []
+    assert not backup_service.BACKUP_DIR.exists()
+
+
+def test_a_folder_that_cannot_be_written_to_is_explained(backup_env, monkeypatch):
+    (backup_env / "file").write_text("not a folder")
+    monkeypatch.setattr(backup_service, "BACKUP_DIR", backup_env / "file" / "backups")
+    with pytest.raises(RuntimeError, match="kan inte skriva i backupmappen .*DEPLOYMENT.md"):
+        backup_service.create_backup()
