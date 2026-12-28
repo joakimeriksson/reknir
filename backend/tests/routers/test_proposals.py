@@ -6,6 +6,7 @@ import json
 from datetime import date
 
 import pytest
+from fastapi import HTTPException
 
 from app.models.account import Account
 from app.models.attachment import Attachment, AttachmentLink
@@ -17,8 +18,9 @@ from app.models.invoice import Invoice, SupplierInvoice
 from app.models.proposal import Proposal
 from app.models.user import CompanyUser, User
 from app.models.verification import TransactionLine, Verification
-from app.services import attachment_service, invoicing_service
+from app.services import attachment_service, invoicing_service, proposal_service
 from app.services.auth_service import generate_api_key, hash_api_key
+from tests.conftest import TestingSessionLocal
 
 PURCHASE_LOCK = date(2025, 6, 30)
 REASON = "Köpt till verksamheten, betalt med företagskortet."
@@ -515,6 +517,68 @@ def test_only_what_was_seen_is_approved(db_session, desk):
     d.change(proposal, payload=booking((6110, 400), (2640, 100), (1930, -500)))
     assert "Läs igenom det igen" in d.act(proposal, "approve", seen, expect=409)
     assert booked(db_session, d.company_id) == []
+
+
+def test_a_duplicate_booked_meanwhile_has_to_be_seen_first(db_session, desk):
+    d = desk()
+    receipt = d.upload()
+    proposal = d.propose("verification", PURCHASE, documents=[receipt])
+    seen = {"fingerprint": proposal["preview"]["fingerprint"]}
+    d.approve(d.propose("verification", booking((6110, 80), (1930, -80))))  # something else is no reason to stop
+    assert d.get(proposal)["preview"]["fingerprint"] == seen["fingerprint"]
+    d.approve(d.propose("verification", {**PURCHASE, "description": "Samma köp"}))
+    assert "Läs igenom det igen" in d.act(proposal, "approve", seen, expect=409)
+    assert "Kan redan vara bokfört: A2" in problems(d.get(proposal))
+    d.approve(proposal)  # the person has seen it now, and decides
+    assert len(booked(db_session, d.company_id)) == 3
+
+
+@pytest.mark.parametrize("new_status", ["withdrawn", "rejected"])
+def test_what_is_booked_stays_approved(db_session, desk, new_status):
+    """Somebody closes the proposal while another is approving it."""
+    d = desk()
+    proposal = d.propose("verification", PURCHASE)
+    with TestingSessionLocal() as other:
+        waiting = other.get(Proposal, proposal["id"])
+        assert waiting.status == "pending"
+        d.approve(proposal)
+        with pytest.raises(HTTPException, match="redan godkänt"):
+            proposal_service.close(other, waiting, new_status, other.query(User).first(), "Fel")
+    db_session.expire_all()
+    assert d.get(proposal)["status"] == "approved"
+
+
+def test_a_change_while_another_person_decides_or_changes(db_session, desk, monkeypatch):
+    d = desk()
+    try_out = proposal_service.try_out
+    larger = booking((5410, 999), (1930, -999))
+
+    def change_while(proposal, meanwhile):
+        """``meanwhile`` happens when the change has been tried out, but is not saved."""
+
+        def slow(*args, **kwargs):
+            monkeypatch.setattr(proposal_service, "try_out", try_out)
+            trial = try_out(*args, **kwargs)
+            meanwhile()
+            return trial
+
+        with TestingSessionLocal() as other:
+            mine = other.get(Proposal, proposal["id"])
+            monkeypatch.setattr(proposal_service, "try_out", slow)
+            with pytest.raises(HTTPException) as refused:
+                proposal_service.update(other, mine, larger, None, other.query(User).first())
+        db_session.expire_all()
+        assert refused.value.status_code == 409
+        return refused.value.detail
+
+    proposal = d.propose("verification", PURCHASE)
+    assert "redan godkänt" in change_while(proposal, lambda: d.approve(proposal))
+    assert (5410, 400, 0) in shown(d.get(proposal))[0]
+
+    proposal = d.propose("verification", booking((6110, 80), (1930, -80)))
+    theirs = booking((6110, 90), (1930, -90))
+    assert "ändrat förslaget" in change_while(proposal, lambda: d.change(proposal, payload=theirs))
+    assert (6110, 90, 0) in shown(d.get(proposal))[0]
 
 
 def test_a_person_changes_the_proposal(db_session, desk):

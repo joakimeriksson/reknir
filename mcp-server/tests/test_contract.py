@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from urllib.parse import parse_qsl, urlsplit
 
@@ -749,3 +750,32 @@ def test_what_is_wrong_with_a_proposal_reaches_the_ai(claude, refused):
     # a key that only reads
     assert "får inte ändra" in refused("propose_verification", lines=rows, **purchase)
     assert "får inte ändra" in refused("create_upload_link")
+
+
+def test_many_who_book_at_the_same_time(world, claude, approve):
+    """Each gets a number of its own and no balance is lost. One that is refused does not stop the others."""
+    books, ab = world["books"], world["ab"]
+    year = {"company_id": ab["id"], "fiscal_year_id": ab["years"][YEAR]["id"]}
+
+    def bank():
+        rows = books.http.get("/api/accounts/", params=year).json()
+        return next(float(a["current_balance"]) for a in rows if a["account_number"] == 1930)
+
+    def propose(amount):
+        lines = [{"account_number": 6110, "debit": amount}, {"account_number": 1930, "credit": amount}]
+        text = f"Samtidigt {amount}"
+        return claude("propose_verification", transaction_date=day(), description=text, lines=lines)["proposal_id"]
+
+    def wrong(_):
+        lines = [{"account_id": n, "debit": d, "credit": 5 - d} for n, d in ((ab["accounts"][YEAR][1930], 5), (0, 0))]
+        body = {**year, "transaction_date": day(), "description": "Fel konto", "transaction_lines": lines}
+        return books.http.post("/api/verifications/", json=body).status_code
+
+    amounts = range(7001, 7009)
+    proposals, before = [propose(a) for a in amounts], bank()
+    with ThreadPoolExecutor(16) as people:
+        refused, done = people.map(wrong, range(8)), people.map(approve, proposals)
+        numbers = [step["number"] for p in done for step in p["preview"]["steps"]]
+        assert set(refused) == {400}
+    assert len(set(numbers)) == len(numbers) == len(amounts), numbers
+    assert bank() == before - sum(amounts)

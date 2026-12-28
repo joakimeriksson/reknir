@@ -628,8 +628,9 @@ def _used_documents(db: Session, out: Outcome) -> list[str]:
     return [f"{v.series}{v.verification_number}" for v in rows]
 
 
-def _fingerprint(out: Outcome) -> str:
-    """Changes when what would be booked does. Not with numbers or texts that depend on what came before."""
+def _fingerprint(out: Outcome, already_booked: list[str]) -> str:
+    """Changes when what would be booked does, or when it may have been booked meanwhile. Not with the numbers it
+    would get, which depend on what came before."""
     booked = [
         [
             v.transaction_date.isoformat(),
@@ -641,7 +642,7 @@ def _fingerprint(out: Outcome) -> str:
         for v in out.verifications
     ]
     steps = [[s["kind"], s["facts"]] for s in out.steps]
-    return hashlib.sha256(json.dumps([booked, steps], ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([booked, steps, already_booked], ensure_ascii=False).encode()).hexdigest()
 
 
 def _preview(db: Session, out: Outcome, kind: str) -> dict:
@@ -678,7 +679,7 @@ def _preview(db: Session, out: Outcome, kind: str) -> dict:
         "checks": checks,
         "notes": notes,
         "problem": None,
-        "fingerprint": _fingerprint(out),
+        "fingerprint": _fingerprint(out, [*duplicates, *sorted(used)]),
     }
 
 
@@ -809,6 +810,17 @@ def create(
     return proposal, True
 
 
+def _lock_waiting(db: Session, proposal_id: int) -> Proposal:
+    """The proposal as it is now, locked until this is saved. 409 if somebody has decided already.
+
+    Everyone who decides or changes goes through here, so that a proposal cannot be
+    booked by one and withdrawn or changed by another at the same time.
+    """
+    proposal = db.query(Proposal).filter(Proposal.id == proposal_id).populate_existing().with_for_update().one()
+    _waiting(proposal)
+    return proposal
+
+
 def _waiting(proposal: Proposal) -> None:
     if proposal.status != ProposalStatus.PENDING:
         done = {"approved": "godkänt", "rejected": "avslaget", "withdrawn": "tillbakadraget"}[proposal.status]
@@ -832,7 +844,13 @@ def update(db: Session, proposal: Proposal, payload: dict | None, attachment_ids
         documents = _check_documents(db, proposal.company_id, attachment_ids)
     if data == PAYLOADS[proposal.kind].model_validate_json(proposal.payload) and documents == document_ids(proposal):
         return proposal  # opened and saved without a change
+    seen = proposal.payload, document_ids(proposal)
     trial = try_out(db, _company(db, proposal), proposal.kind, data, documents, user)
+    proposal = _lock_waiting(db, proposal.id)
+    if (proposal.payload, document_ids(proposal)) != seen:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Någon annan har just ändrat förslaget. Läs igenom det igen."
+        )
     before = proposal.payload
     _store(proposal, trial, data, documents)
     if proposal.payload != before and proposal.original_payload is None:
@@ -860,9 +878,9 @@ def approve(db: Session, proposal_id: int, user: User, fingerprint: str) -> Prop
         status_code=status.HTTP_409_CONFLICT,
         detail="Förslaget ger inte längre samma bokföring som den du såg. Läs igenom det igen och godkänn sedan.",
     )
-    # Locked, so that two who approve at the same time do not book it twice
-    proposal = db.query(Proposal).filter(Proposal.id == proposal_id).populate_existing().with_for_update().one()
-    _waiting(proposal)
+    proposal = _lock_waiting(db, proposal_id)
+    # Before anything is read, so that the checks see what was booked a moment ago
+    ledger_service.lock_books(db, proposal.company_id)
     data = PAYLOADS[proposal.kind].model_validate_json(proposal.payload)
     company = _company(db, proposal)
     try:
@@ -890,7 +908,7 @@ def approve(db: Session, proposal_id: int, user: User, fingerprint: str) -> Prop
 
 def close(db: Session, proposal: Proposal, new_status: str, user: User, note: str | None) -> Proposal:
     """Reject or withdraw."""
-    _waiting(proposal)
+    proposal = _lock_waiting(db, proposal.id)
     proposal.status, proposal.decision_note = new_status, note
     proposal.decided_by, proposal.decided_at = user.id, datetime.utcnow()
     db.commit()
