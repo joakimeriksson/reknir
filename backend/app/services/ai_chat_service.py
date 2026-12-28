@@ -153,6 +153,7 @@ async def stream_chat_response(
             .filter(
                 ChatSession.id == session_id,
                 ChatSession.user_id == user.id,
+                ChatSession.company_id == company_id,
             )
             .first()
         )
@@ -194,7 +195,7 @@ async def stream_chat_response(
     images = []
     if attachment_ids:
         for upload_id in attachment_ids:
-            upload = db.query(AIUpload).filter(AIUpload.id == upload_id).first()
+            upload = db.query(AIUpload).filter(AIUpload.id == upload_id, AIUpload.company_id == company_id).first()
             if upload:
                 images.extend(_load_as_base64_images(upload))
 

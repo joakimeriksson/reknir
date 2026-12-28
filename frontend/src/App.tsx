@@ -247,7 +247,8 @@ function AppContent() {
 
       {/* AI Assistant */}
       {aiEnabled && <ChatFAB onClick={() => setIsChatOpen(!isChatOpen)} />}
-      <ChatPanel isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
+      {/* The key starts the chat over when the company changes: a session belongs to one company */}
+      <ChatPanel key={selectedCompany?.id} isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
     </div>
   )
 }
