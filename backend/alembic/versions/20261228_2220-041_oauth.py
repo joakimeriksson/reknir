@@ -1,8 +1,8 @@
 """AI programs that sign in (OAuth) instead of using a key
 
-Revision ID: 040
-Revises: 039
-Create Date: 2026-12-28 18:00:00.000000
+Revision ID: 041
+Revises: 040
+Create Date: 2026-12-28 22:20:00.000000
 
 """
 
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = "040"
-down_revision = "039"
+revision = "041"
+down_revision = "040"
 branch_labels = None
 depends_on = None
 

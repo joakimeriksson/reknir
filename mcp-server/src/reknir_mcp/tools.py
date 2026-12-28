@@ -758,10 +758,15 @@ class ReadTools(Tools):
         numbers = await r.verification_numbers(
             {link["entity_id"] for f in shown for link in f["links"] if link["entity_type"] == "verification"}
         )
+        years = {}
+        if any(link["entity_type"] == "fiscal_year" for f in shown for link in f["links"]):
+            years = {y["id"]: y["label"] for y in await r.get("/api/fiscal-years/", company_id=company["id"])}
 
         def belongs_to(link: dict) -> dict:
             if link["entity_type"] == "verification":
                 return {"verification": numbers.get(link["entity_id"])}
+            if link["entity_type"] == "fiscal_year":
+                return {"fiscal_year": years.get(link["entity_id"])}
             return {ENTITY_NAMES[link["entity_type"]]: link["entity_id"]}
 
         return answer(

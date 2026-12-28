@@ -1,8 +1,8 @@
 """service accounts: access level and last use of the API key
 
-Revision ID: 038
-Revises: 037
-Create Date: 2026-12-28 12:00:00.000000
+Revision ID: 039
+Revises: 038
+Create Date: 2026-12-28 22:00:00.000000
 
 Existing service accounts keep the full access they have had so far.
 """
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = "038"
-down_revision = "037"
+revision = "039"
+down_revision = "038"
 branch_labels = None
 depends_on = None
 

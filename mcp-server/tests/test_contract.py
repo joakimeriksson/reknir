@@ -529,6 +529,13 @@ def test_documents(world, ab, refused):
     assert "Sidan 2 finns inte" in refused("get_document", document_id=receipt["document_id"], page_number=2)
     assert "Finns inte" in refused("get_document", document_id=99999)
 
+    # One that belongs to a whole year, such as the signed årsredovisning
+    path = f"/api/fiscal-years/{world['ab']['years'][LAST_YEAR]['id']}/documents"
+    file = {"file": ("arsredovisning.pdf", receipt_pdf("Arsredovisning"), "application/pdf")}
+    saved = world["books"].post(path, data={"kind": "annual_report"}, files=file)
+    found = next(d for d in ab("list_documents")["documents"] if d["document_id"] == saved["attachment_id"])
+    assert found["belongs_to"] == [{"fiscal_year": str(LAST_YEAR)}]
+
 
 # --- proposals -------------------------------------------------------------------------------------------------------
 # Last, since the approved ones change the books that the tests above look at.

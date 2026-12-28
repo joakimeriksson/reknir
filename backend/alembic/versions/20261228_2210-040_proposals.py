@@ -1,8 +1,8 @@
 """proposals from an AI, upload links and purchases from other EU countries
 
-Revision ID: 039
-Revises: 038
-Create Date: 2026-12-28 15:00:00.000000
+Revision ID: 040
+Revises: 039
+Create Date: 2026-12-28 22:10:00.000000
 
 A proposal is not bookkeeping: it is what an AI suggests, waiting for a person to
 approve it. Existing supplier invoices are Swedish purchases.
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = "039"
-down_revision = "038"
+revision = "040"
+down_revision = "039"
 branch_labels = None
 depends_on = None
 

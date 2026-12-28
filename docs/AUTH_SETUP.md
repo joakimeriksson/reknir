@@ -310,7 +310,7 @@ An administrator creates it under **Användare** and picks its companies and its
 - The account works only as long as the person who made it is an active administrator. When someone leaves, their
   service accounts stop with them, and another administrator makes new ones.
 - An AI program that signs in (below) gets a service account too, with the same rules but no key.
-- Keys are stored as SHA-256. Keys made before version 038 of the database are stored with bcrypt and have to be
+- Keys are stored as SHA-256. Keys made before version 039 of the database are stored with bcrypt and have to be
   exchanged once at `POST /api/auth/token/api-key`; after that they work directly too. Those accounts keep `full`.
 
 ## AI programs that sign in (OAuth)
