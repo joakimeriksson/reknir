@@ -30,6 +30,8 @@ class User(Base):
     # What the API key may do: "read", "propose" or "full" (enforced in app.dependencies)
     access_level = Column(String(20), nullable=False, default="full", server_default="full")
     api_key_last_used_at = Column(DateTime, nullable=True)
+    # Set for an AI program that signs in instead of using a key (see models.oauth): where it is, such as chatgpt.com
+    oauth_host = Column(String(255), nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

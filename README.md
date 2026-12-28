@@ -15,7 +15,7 @@ Modern, self-hosted bookkeeping system for Swedish businesses with full BAS kont
 - Balance sheet, income statement, general ledger, aging analysis and cash flow
 - SIE4 import/export for integration with other accounting software
 - AI bookkeeping assistant powered by Ollama (local LLM)
-- MCP server that lets AI programs such as Claude, Codex and Gemini CLI read the books and propose bookings, which a person approves in Reknir
+- MCP server that lets AI programs such as Claude, ChatGPT, Codex and Gemini read the books and propose bookings, which a person approves in Reknir
 - Multi-user authentication with role-based access
 - Backup and restore of the whole system (database dump + all documents, migrated on restore), with GUI, scheduler and CLI
 - Per-company export/import archives for moving a company between installations
@@ -71,7 +71,7 @@ docker compose exec backend alembic upgrade head
 | [Bokio Import](docs/BOKIO_IMPORT.md) | Migrating a company from Bokio |
 | [Compliance](docs/COMPLIANCE.md) | Bokföringslagen rules enforced: reversals, period locks, gaps, audit log |
 | [VAT Report](docs/VAT_REPORT.md) | How the momsdeklaration boxes and the eSKD file are derived from BAS accounts |
-| [MCP Server](mcp-server/README.md) | Connecting an AI program: Claude, Codex, Gemini CLI and others (in Swedish) |
+| [MCP Server](mcp-server/README.md) | Connecting an AI program: Claude, ChatGPT, Codex, Gemini and others (in Swedish) |
 | [Roadmap](docs/ROADMAP.md) | Feature roadmap and future plans |
 | [Contributing](CONTRIBUTING.md) | CI pipeline, code style, and contribution guidelines |
 

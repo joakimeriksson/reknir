@@ -307,8 +307,38 @@ An administrator creates it under **Användare** and picks its companies and its
 - The level is checked in `get_current_user` and so applies to every endpoint. A key below `full` can only read.
 - No key, whatever its level, can delete a company or use invitations, since their links create users.
 - Changing the level, rotating the key and deactivating the account take effect at once.
+- An AI program that signs in (below) gets a service account too, with the same rules but no key.
 - Keys are stored as SHA-256. Keys made before version 038 of the database are stored with bcrypt and have to be
   exchanged once at `POST /api/auth/token/api-key`; after that they work directly too. Those accounts keep `full`.
+
+## AI programs that sign in (OAuth)
+
+ChatGPT, Gemini and others can connect without a key. It is OAuth 2.1 as the MCP standard describes it, with Reknir
+as both the authorization server and the resource (`services/oauth_service.py`, `routers/oauth.py`).
+
+1. The MCP server answers 401 and points to `/.well-known/oauth-protected-resource/mcp`, which points to
+   `/.well-known/oauth-authorization-server`.
+2. The program registers itself at `POST /api/oauth/register`. Anyone can, and it gives no access.
+3. It sends the browser to `/oauth/authorize`, a page in the frontend. An administrator logs in as usual, picks
+   companies and **Läsa** or **Läsa och föreslå**, and allows or refuses.
+4. The program exchanges the one-time code at `POST /api/oauth/token` (PKCE with S256 is required). Now a service
+   account is made, or the one from last time is used if the name, the address and the person are the same.
+
+| What | Lasts |
+|---|---|
+| One-time code | 5 minutes, one use. If it is used again, the connection it gave is closed |
+| Access token (`rkna_...`) | 1 hour |
+| Refresh token (`rknf_...`) | 90 days since it was last used |
+| A registration that nobody has allowed | 30 days, at most 500 of them |
+
+- It works only when `APP_URL` is `https`, or `http` on `localhost`. Otherwise the endpoints answer 404 and programs
+  need a key.
+- A refresh token is replaced each time it is used, and the old one works for another minute in case the answer got
+  lost. If it is used after that, someone has copied it and the connection is closed. It is not replaced for programs
+  with a secret, which have to prove who they are, nor for Google, which
+  [requires it to stay the same](https://developers.google.com/connected-apps/mcp/oauth).
+- Deactivating the account under **Användare**, or the person who allowed it, stops the program at once.
+- Codes, secrets and tokens are stored as SHA-256.
 
 ---
 

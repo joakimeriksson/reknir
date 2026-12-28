@@ -12,10 +12,12 @@ import subprocess
 import sys
 import time
 from datetime import date, timedelta
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx2
 import pytest
 from mcp import Client
+from mcp.client.oauth import BrowserAuth
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
@@ -23,6 +25,7 @@ from PIL import Image
 
 REKNIR = os.environ.get("REKNIR_API_URL", "")
 MCP = os.environ.get("MCP_URL", "")
+WEB = os.environ.get("WEB_URL", "")  # the way in that people use, through nginx
 pytestmark = pytest.mark.skipif(not MCP, reason="needs a running Reknir, see docker-compose.test.yml")
 
 TODAY = date.today()
@@ -281,6 +284,37 @@ def test_connects_the_old_and_the_new_way(world, mode):
 
     instructions, tools = ask(world["ab_key"], look, mode)
     assert "get_company_context" in instructions and len(tools) == 24
+
+
+def test_a_program_signs_in_instead_of_using_a_key(world):
+    """The SDK's own client finds the login by itself, and refuses anything the standard does not allow."""
+    person = world["books"].http
+    asked = {}
+
+    async def in_the_browser(url):
+        async with httpx2.AsyncClient() as browser:
+            page = (await browser.get(url)).headers["location"]
+            assert page.startswith(f"{WEB}/oauth/authorize?")
+            query = dict(parse_qsl(urlsplit(page).query))
+            asked.update(person.get("/api/oauth/authorize", params=query).json())
+            choice = {**query, "allow": True, "access_level": "propose", "company_ids": [world["ab"]["id"]]}
+            answer = person.post("/api/oauth/authorize", json=choice).json()["redirect_to"]
+            assert (await browser.get(answer)).status_code == 200
+
+    async def run():
+        login = BrowserAuth("Provprogrammet", open_url=in_the_browser)
+        async with create_mcp_http_client(auth=login) as http:
+            async with Client(streamable_http_client(f"{WEB}/mcp", http_client=http)) as client:
+                found = await client.call_tool("get_company_context", {})
+                link = await client.call_tool("create_upload_link", {})
+                return json.loads(found.content[0].text), link.is_error
+
+    context, failed = asyncio.run(run())
+    assert context["company"]["name"] == "Notställ & Ljud AB" and not failed
+    assert asked["client_name"] == "Provprogrammet" and asked["is_this_computer"] is True
+    account = person.get("/api/auth/service-accounts").json()[-1]
+    assert (account["full_name"], account["access_level"]) == ("Provprogrammet", "propose")
+    assert account["company_ids"] == [world["ab"]["id"]] and account["api_key_last_used_at"]
 
 
 def test_as_a_program_on_the_same_computer(world):

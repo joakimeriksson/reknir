@@ -520,6 +520,10 @@ async def update_service_account(
 ):
     """Admin: Change what a service account may do. Applies to the current key at once."""
     sa = _get_service_account(db, service_account_id)
+    if sa.oauth_host and data.access_level == "full":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Ett AI-program som loggar in kan bara läsa och föreslå."
+        )
     sa.access_level = data.access_level
     db.commit()
     db.refresh(sa)
@@ -542,5 +546,9 @@ async def rotate_service_account_key(
 ):
     """Admin: Rotate the API key for a service account. Returns the new key once."""
     sa = _get_service_account(db, service_account_id)
+    if sa.oauth_host:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Ett AI-program som loggar in har ingen nyckel."
+        )
     new_key = rotate_api_key(db, sa)
     return {"api_key": new_key}

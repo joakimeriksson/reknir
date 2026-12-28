@@ -224,7 +224,8 @@ You should see: `Connection <UUID> registered` - this means the tunnel is active
 2. **Security Settings**:
    - Enable WAF (Web Application Firewall) - Free tier available
    - Enable DDoS protection - Automatic
-   - Consider enabling Bot Fight Mode
+   - Consider enabling Bot Fight Mode, but not if an AI on the web, such as Claude or ChatGPT, is to use the
+     [MCP server](../mcp-server/README.md): they call Reknir from their own servers and can be stopped as bots
 
 3. **Speed Settings**:
    - Auto Minify: Enable HTML, CSS, JS

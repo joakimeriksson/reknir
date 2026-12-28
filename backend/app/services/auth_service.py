@@ -233,25 +233,28 @@ def hash_api_key(api_key: str) -> str:
     return hashlib.sha256(api_key.encode()).hexdigest()
 
 
-def create_service_account(db: Session, full_name: str, owner_id: int, access_level: str) -> tuple[User, str]:
-    """Create a service account with an API key.
-
-    Returns the User object and the plaintext API key (shown once).
-    """
-    api_key = generate_api_key()
-    short_id = uuid.uuid4().hex[:8]
-
-    user = User(
-        email=f"sa-{short_id}@service.reknir.local",
+def new_service_account(full_name: str, owner_id: int, access_level: str) -> User:
+    """A service account that has not been saved and cannot be used yet."""
+    return User(
+        email=f"sa-{uuid.uuid4().hex[:8]}@service.reknir.local",
         hashed_password=get_password_hash(secrets.token_hex(32)),
         full_name=full_name,
         is_admin=False,
         is_active=True,
         is_service_account=True,
         owner_id=owner_id,
-        api_key_hash=hash_api_key(api_key),
         access_level=access_level,
     )
+
+
+def create_service_account(db: Session, full_name: str, owner_id: int, access_level: str) -> tuple[User, str]:
+    """Create a service account with an API key.
+
+    Returns the User object and the plaintext API key (shown once).
+    """
+    api_key = generate_api_key()
+    user = new_service_account(full_name, owner_id, access_level)
+    user.api_key_hash = hash_api_key(api_key)
 
     db.add(user)
     db.commit()

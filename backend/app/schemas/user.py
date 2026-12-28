@@ -174,6 +174,7 @@ class ServiceAccountResponse(BaseModel):
     access_level: AccessLevel
     company_ids: list[int]
     api_key_last_used_at: datetime | None
+    oauth_host: str | None = Field(None, description="Set when the program signs in instead of using a key")
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

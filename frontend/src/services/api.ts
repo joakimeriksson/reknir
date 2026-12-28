@@ -14,6 +14,8 @@ import type {
   PlanEntry,
   YearClosingStatus,
   Company,
+  ConnectionLevel,
+  ConnectionRequest,
   FiscalYear,
   FixedAssetDetail,
   FixedAssetDisposeInput,
@@ -474,6 +476,13 @@ export const uploadLinkApi = {
     formData.append('file', file)
     return api.post<{ attachment_id: number; original_filename: string }>(`/upload-links/${token}`, formData)
   },
+}
+
+// AI programs that sign in to Reknir. The query is the one the program sent the person here with.
+export const oauthApi = {
+  get: (query: Record<string, string>) => api.get<ConnectionRequest>('/oauth/authorize', { params: query }),
+  decide: (data: Record<string, unknown> & { allow: boolean; company_ids: number[]; access_level: ConnectionLevel }) =>
+    api.post<{ redirect_to: string }>('/oauth/authorize', data),
 }
 
 // SIE4 Import/Export

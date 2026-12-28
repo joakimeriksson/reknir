@@ -1494,3 +1494,15 @@ export interface Proposal extends ProposalListItem {
   decided_by_name?: string | null
   decided_at?: string | null
 }
+
+// AI programs that sign in to Reknir
+export type ConnectionLevel = 'read' | 'propose'
+
+export interface ConnectionRequest {
+  client_name: string
+  /** Where the answer is sent. The name can be made up, this cannot. */
+  host: string
+  is_this_computer: boolean
+  /** What the program may do today, if it has been let in before */
+  current: { access_level: ConnectionLevel; company_ids: number[] } | null
+}

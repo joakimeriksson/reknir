@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard'
 import Proposals from './pages/Proposals'
 import ProposalDetail from './pages/ProposalDetail'
 import UploadReceipt from './pages/UploadReceipt'
+import ConnectProgram from './pages/ConnectProgram'
 import Verifications from './pages/Verifications'
 import VerificationDetail from './pages/VerificationDetail'
 import Invoices from './pages/Invoices'
@@ -54,6 +55,7 @@ function App() {
                 <Route path="/reset-password/:token" element={<ResetPassword />} />
                 <Route path="/upload/:token" element={<UploadReceipt />} />
                 <Route path="/setup" element={<Setup />} />
+                <Route path="/oauth/authorize" element={<ProtectedRoute><ConnectProgram /></ProtectedRoute>} />
                 <Route path="/*" element={<ProtectedRoute><AppContent /></ProtectedRoute>} />
               </Routes>
               </AIFormProvider>

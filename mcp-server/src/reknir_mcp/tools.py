@@ -21,10 +21,12 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from reknir_mcp import guides
-from reknir_mcp.api import KEY_PREFIX, MAX_ROWS, Reknir, Session
+from reknir_mcp.api import CREDENTIALS, MAX_ROWS, Reknir, Session
 from reknir_mcp.documents import read_page
 
-CompanyId = Annotated[int | None, Field(description="Företagets id. Behövs bara när nyckeln gäller flera företag.")]
+CompanyId = Annotated[
+    int | None, Field(description="Företagets id. Behövs bara när anslutningen gäller flera företag.")
+]
 YearLabel = Annotated[
     str | None, Field(description="Räkenskapsårets namn i Reknir, till exempel 2026. Utelämnat: det pågående året.")
 ]
@@ -119,12 +121,12 @@ class Tools:
         self._key = key
 
     def _session(self, ctx: Context) -> Session:
-        """Over HTTP the key comes with every request. Over stdio it is the one the server was started with."""
+        """Over HTTP the key or the login comes with every request. Over stdio the server was started with a key."""
         key = self._key
         if ctx.headers is not None:
             key = ctx.headers.get("authorization", "").partition(" ")[2].strip()
-        if not key or not key.startswith(KEY_PREFIX):
-            raise ToolError("Anslutningen saknar API-nyckel från Reknir.")
+        if not key or not key.startswith(CREDENTIALS):
+            raise ToolError("Anslutningen saknar inloggning eller nyckel till Reknir.")
         return Session(self._reknir, key)
 
 

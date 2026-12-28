@@ -20,6 +20,8 @@ COMPANIES = [{"id": 1, "name": "Ett AB"}, {"id": 2, "name": "Två AB"}]
 
 
 def fake_reknir(request: httpx2.Request) -> httpx2.Response:
+    if request.url.path == "/.well-known/oauth-protected-resource":
+        return httpx2.Response(200, json={"resource": "https://bok.example.com/mcp"})
     if request.headers["authorization"] != f"Bearer {KEY}":
         return httpx2.Response(401, json={"detail": "Could not validate credentials"})
     if request.url.path == "/api/companies/":
@@ -155,7 +157,7 @@ def test_guides_only_name_what_exists():
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
-        (401, {"detail": "x"}, "Skapa en ny under Användare"),
+        (401, {"detail": "x"}, "skapa en ny nyckel under Användare"),
         (403, {"detail": "Nej"}, "inte rätt till detta. Nej"),
         (422, {"detail": [{"loc": ["query", "limit"], "msg": "för stort"}]}, "limit: för stort"),
         (500, "trasigt", "Något gick fel i Reknir"),
@@ -197,7 +199,24 @@ def post(headers=None, handler=fake_reknir, url="https://bok.example.com/mcp", *
 def test_a_working_api_key_is_required(authorization):
     response = post({"authorization": authorization} if authorization else {})
     assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
+    # Tells a program that can sign in where to do it
+    page = 'resource_metadata="https://bok.example.com/.well-known/oauth-protected-resource/mcp"'
+    error = 'error="invalid_token", ' if authorization else ""
+    assert response.headers["www-authenticate"] == f"Bearer {error}{page}"
+
+
+def test_a_reknir_that_only_takes_keys_does_not_send_programs_to_a_login():
+    response = post(handler=lambda request: httpx2.Response(404))
+    assert (response.status_code, response.headers["www-authenticate"]) == (401, "Bearer")
+
+
+def test_a_program_that_has_signed_in_is_let_in():
+    signed_in = "Bearer rkna_abc"
+
+    def handler(request):
+        return httpx2.Response(200 if request.headers.get("authorization") == signed_in else 401)
+
+    assert post({"authorization": signed_in}, handler=handler).status_code == 200
 
 
 def test_the_key_opens_the_server():

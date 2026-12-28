@@ -32,8 +32,8 @@ förut, och search_accounts för att välja konton som finns.
 med varningarna och länken.
 
 Säg aldrig att något är bokfört innan du har sett det i Reknir, till exempel med get_proposal. Säger Reknir att \
-nyckeln inte får ändra något har den bara läsbehörighet: visa då förslaget i chatten, med datum, text och en rad per \
-konto.
+anslutningen inte får ändra något har den bara läsbehörighet: visa då förslaget i chatten, med datum, text och en \
+rad per konto.
 
 Skriv på svenska, med kontonummer och kontonamn tillsammans och belopp i kronor.
 """

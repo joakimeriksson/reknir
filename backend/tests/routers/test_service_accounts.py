@@ -172,7 +172,8 @@ def test_limited_keys_cannot_change_anything(client, test_company, make_key, lev
         url = re.sub(r"\{[^}]+\}", "1", path)
         response = client.request(method, url, headers=headers)
         assert response.status_code == 403, (method, path, response.status_code)
-        assert "API-nyck" in response.json()["detail"], (method, path)
+        # The level is what stops it, and not something further in
+        assert re.search("Anslutningen får inte|ot-konto", response.json()["detail"]), (method, path)
     assert _customers(client, test_company, headers) == 200
 
 

@@ -562,7 +562,7 @@ def test_a_key_never_decides(db_session, desk, claude):
     seen = {"fingerprint": proposal["preview"]["fingerprint"]}
     for level in ("read", "propose", "full"):
         key = claude(company, level)
-        assert "aldrig med en API-nyckel" in d.act(proposal, "approve", seen, expect=403, headers=key)
+        assert "aldrig av ett bot-konto" in d.act(proposal, "approve", seen, expect=403, headers=key)
         d.act(proposal, "reject", expect=403, headers=key)
         d.change(proposal, payload=PURCHASE, expect=403, headers=key)
     assert "får inte ändra något" in d.propose("verification", PURCHASE, expect=403, headers=claude(company, "read"))

@@ -10,6 +10,7 @@ from app.database import get_db
 from app.models.user import CompanyUser, User
 from app.services import audit_service
 from app.services.auth_service import API_KEY_PREFIX, decode_access_token, find_by_api_key, note_api_key_use
+from app.services.oauth_service import ACCESS_TOKEN_PREFIX, find_by_access_token
 
 # OAuth2 scheme for token extraction
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -17,7 +18,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 
-# What a key may do with proposals: make them and take them back. A person approves, changes or rejects them.
+# What an AI may do with proposals: make them and take them back. A person approves, changes or rejects them.
 PROPOSING = {
     ("POST", "/api/proposals/"),
     ("POST", "/api/proposals/{proposal_id}/withdraw"),
@@ -26,7 +27,7 @@ PROPOSING = {
 
 
 def _check_access_level(request: Request, service_account: User) -> None:
-    """Stop an API key from what it may not do.
+    """Stop an API key, or an AI program that has signed in, from what it may not do.
 
     Every endpoint that needs login goes through ``get_current_user``, so this holds
     for new endpoints too.
@@ -35,34 +36,34 @@ def _check_access_level(request: Request, service_account: User) -> None:
     # An invitation is a link that creates a user, who would not have the limits of the key
     if route.startswith("/api/invitations"):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="API-nycklar får inte läsa eller skapa inbjudningar."
+            status_code=status.HTTP_403_FORBIDDEN, detail="Bot-konton får inte läsa eller skapa inbjudningar."
         )
     proposing = (request.method, route) in PROPOSING
     if route.startswith("/api/proposals") and request.method not in READ_METHODS and not proposing:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Förslag godkänns, ändras och avslås av en person i Reknir, aldrig med en API-nyckel.",
+            detail="Förslag godkänns, ändras och avslås av en person i Reknir, aldrig av ett bot-konto.",
         )
     if proposing and service_account.access_level in ("propose", "full"):
         return
     if service_account.access_level != "full" and request.method not in READ_METHODS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="API-nyckeln får inte ändra något i Reknir. Behörigheten ställs in under Användare.",
+            detail="Anslutningen får inte ändra något i Reknir. Behörigheten ställs in under Användare.",
         )
     if (request.method, route) == ("DELETE", "/api/companies/{company_id}"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API-nycklar får inte radera företag.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bot-konton får inte radera företag.")
 
 
 async def get_current_user(
     request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> User:
     """
-    Dependency to get the current authenticated user from a JWT token or an API key
+    Dependency to get the current authenticated user from a JWT token, an API key or the token of an AI program
 
     Args:
         request: The request, for the access level of service accounts
-        token: JWT token or API key from the Authorization header
+        token: What came in the Authorization header
         db: Database session
 
     Returns:
@@ -80,6 +81,8 @@ async def get_current_user(
 
     if token.startswith(API_KEY_PREFIX):
         user = find_by_api_key(db, token)
+    elif token.startswith(ACCESS_TOKEN_PREFIX):
+        user = find_by_access_token(db, token)
     else:
         token_data = decode_access_token(token)
         user = db.query(User).filter(User.id == token_data.user_id).first() if token_data else None

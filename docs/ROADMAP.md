@@ -139,12 +139,14 @@
   - Admin-konfigurerbar (modellval, systemprompt)
 
 - [x] **MCP-server för AI-program**
-  - Läser bokföringen med en egen API-nyckel per AI, och känner till bolagsform, moms och bokföringsmetod
+  - Läser bokföringen med en egen behörighet per AI, och känner till bolagsform, moms och bokföringsmetod
   - Guider för kvitto, leverantörsfaktura, kundfaktura, månadsavstämning och momskontroll
   - [x] Förslag från AI:n som en person godkänner i Reknir, även köp från andra EU-länder
   - [x] Fungerar med alla AI-program som kan skicka en nyckel, till exempel Claude, Codex och Gemini CLI
-  - [ ] Inloggning med OAuth i stället för en nyckel. ChatGPT på webben och Gemini-appen kräver det, och i andra program
-    slipper man kopiera nyckeln
+  - [x] Inloggning med OAuth i stället för en nyckel, som ChatGPT på webben och Gemini-appen kräver
+  - [ ] Client ID Metadata Documents, som ska ersätta den automatiska registreringen (DCR) i MCP-standarden. DCR finns
+    kvar i standarden till tidigast juli 2027, och Google kräver den. Reknir måste då hämta uppgifter från en adress
+    som programmet anger, vilket behöver skyddas mot att användas för att nå det egna nätverket
   - [ ] Godkänna flera förslag på en gång
 
 - [ ] **OCR för leverantörsfakturor**

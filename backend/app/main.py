@@ -23,6 +23,7 @@ from app.routers import (
     fixed_assets,
     invitations,
     invoices,
+    oauth,
     posting_templates,
     proposals,
     reports,
@@ -69,6 +70,9 @@ app.add_middleware(
 # Include routers
 # Authentication (no prefix, already set in router)
 app.include_router(auth.router)
+
+# Login for AI programs (no prefix, already set in router)
+app.include_router(oauth.router)
 
 # System info (no prefix, already set in router)
 app.include_router(system.router)

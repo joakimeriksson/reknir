@@ -476,11 +476,16 @@ företaget. Chatten (`get_company_info`) och MCP-servern använder samma svar. E
 Ett personnummer (enskild firma) lämnas aldrig ut.
 
 **MCP-server (`mcp-server/`):**
-Låter AI-program som Claude, Codex och Gemini CLI läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med
+Låter AI-program som Claude, ChatGPT, Codex och Gemini läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med
 stdio. Eget paket och egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom
-REST-API:et med nyckeln som följde med frågan och sparar inget. Verktygens scheman hålls enkla (`_plain` i
+REST-API:et med nyckeln eller inloggningen som följde med frågan och sparar inget. Verktygens scheman hålls enkla (`_plain` i
 `server.py`), eftersom programmen förstår olika delar av JSON Schema. Se `mcp-server/README.md` för anslutning,
 verktyg, guider och tester.
+
+**Inloggning för AI-program (`services/oauth_service.py`, `routers/oauth.py`, sidan `/oauth/authorize`):**
+OAuth 2.1 enligt MCP-standarden, för program som inte tar emot en nyckel (ChatGPT på webben, Gemini-appen). En
+administratör väljer företag och nivå, och då skapas ett vanligt bot-konto (`users.oauth_host` är satt). Nivån kan aldrig
+bli `full`. Fungerar bara när `APP_URL` är `https` eller `localhost`. Se `docs/AUTH_SETUP.md`.
 
 **Förslag (`services/proposal_service.py`, `/api/proposals`, sidan `/proposals`):**
 En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. Inget bokförs före godkännandet.
@@ -492,7 +497,7 @@ En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. 
   gör bara routern.
 - Godkännandet kör allt på nytt och jämför med ett fingeravtryck av det personen såg. Skiljer det sig blir det 409. Två
   samtidiga godkännanden bokför en gång (`with_for_update`).
-- API-nycklar har en nivå: `read`, `propose` eller `full` (`dependencies.py`). Ingen nivå får godkänna, ändra eller avslå.
+- Bot-konton har en nivå: `read`, `propose` eller `full` (`dependencies.py`). Ingen nivå får godkänna, ändra eller avslå.
 - Personen ändrar ett steg i samma formulär som när posten läggs in för hand (`onSave` i formulären). AI:ns första version
   sparas i `original_payload`.
 - Kvitton: `AttachmentLink` skapas vid godkännandet, så filen följer med till fakturan och verifikationen.

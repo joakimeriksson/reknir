@@ -10,6 +10,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.fixed_asset import FixedAsset, FixedAssetDepreciation
 from app.models.invitation import Invitation
 from app.models.invoice import Invoice, InvoiceLine, SupplierInvoice, SupplierInvoiceLine
+from app.models.oauth import OAuthClient, OAuthGrant, OAuthToken
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
 from app.models.proposal import Proposal, ProposalAttachment, UploadLink
 from app.models.user import CompanyUser, User
@@ -43,6 +44,9 @@ __all__ = [
     "InvoiceLine",
     "SupplierInvoice",
     "SupplierInvoiceLine",
+    "OAuthClient",
+    "OAuthGrant",
+    "OAuthToken",
     "Proposal",
     "ProposalAttachment",
     "UploadLink",

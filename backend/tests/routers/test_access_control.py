@@ -29,6 +29,12 @@ PUBLIC_ROUTES = {
     ("POST", "/api/invitations/accept/{token}"),
     ("GET", "/api/upload-links/{token}"),  # the token is the permission: one file, once, within 15 minutes
     ("POST", "/api/upload-links/{token}"),
+    # Login for AI programs: they come here before they have any access
+    ("GET", "/.well-known/oauth-protected-resource"),
+    ("GET", "/.well-known/oauth-protected-resource/mcp"),
+    ("GET", "/.well-known/oauth-authorization-server"),
+    ("POST", "/api/oauth/register"),
+    ("POST", "/api/oauth/token"),
     ("GET", "/api/system/info"),  # tells the frontend whether to show the setup wizard
     ("GET", "/api/companies/bas-accounts"),  # the general BAS chart, no company data
 }

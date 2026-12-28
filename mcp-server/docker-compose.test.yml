@@ -22,7 +22,12 @@ services:
     environment:
       DATABASE_URL: postgresql://reknir:reknir@postgres:5432/reknir
       SECRET_KEY: only-for-tests
+      APP_URL: http://localhost
     tmpfs: /app/uploads
+    # There is no web page here, but nginx wants to know where it is
+    networks:
+      default:
+        aliases: [frontend]
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,10 +37,17 @@ services:
     environment:
       REKNIR_API_URL: http://backend:8000
       MCP_ALLOWED_HOSTS: mcp
-      # The upload link is tried for real
-      APP_URL: http://backend:8000
+      APP_URL: http://localhost
     depends_on:
       - backend
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - mcp
 
   tests:
     build:
@@ -44,5 +56,8 @@ services:
     environment:
       REKNIR_API_URL: http://backend:8000
       MCP_URL: http://mcp:8080/mcp
+      WEB_URL: http://localhost
+    # Shares the address of nginx, since a program may only sign in with https or on localhost
+    network_mode: service:nginx
     depends_on:
-      - mcp
+      - nginx

@@ -1,4 +1,4 @@
-"""The server over HTTP: every request needs a working API key and has to come to a known address."""
+"""The server over HTTP: every request needs a login or a key that works, and has to come to a known address."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from reknir_mcp.api import KEY_PREFIX, Reknir, Unreachable
+from reknir_mcp.api import CREDENTIALS, KEY_PREFIX, Reknir, Unreachable
 from reknir_mcp.server import create_server
 
 PATH = "/mcp"
@@ -26,13 +26,18 @@ AI_SITES = [
 
 
 def bearer_key(headers: Headers) -> str | None:
+    """The key, or the token of a program that has signed in. Reknir knows what each may do."""
     scheme, _, key = headers.get("authorization", "").partition(" ")
     key = key.strip()
-    return key if scheme.lower() == "bearer" and key.startswith(KEY_PREFIX) else None
+    return key if scheme.lower() == "bearer" and key.startswith(CREDENTIALS) else None
 
 
 class RequireKey:
-    """401 without a key Reknir accepts, so a wrong key shows when connecting and not in the middle of the work."""
+    """401 without a login or a key that Reknir accepts, so what is wrong shows when connecting.
+
+    The answer says where to sign in. That is how programs without a field for a key,
+    such as ChatGPT, know that they can.
+    """
 
     def __init__(self, app: ASGIApp, reknir: Reknir):
         self.app = app
@@ -40,22 +45,27 @@ class RequireKey:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope["path"].rstrip("/") == PATH:
-            refusal = await self._refusal(bearer_key(Headers(scope=scope)))
+            refusal = await self._refusal(Headers(scope=scope))
             if refusal is not None:
                 await refusal(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
-    async def _refusal(self, key: str | None) -> JSONResponse | None:
+    async def _refusal(self, headers: Headers) -> JSONResponse | None:
+        key = bearer_key(headers)
         try:
             if key is not None and await self.reknir.accepts(key):
                 return None
+            page = await self.reknir.sign_in_page()
         except Unreachable as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        details = ['error="invalid_token"'] if "authorization" in headers else []
+        if page:
+            details.append(f'resource_metadata="{page}"')
         return JSONResponse(
-            {"error": f"En API-nyckel från Reknir krävs: Authorization: Bearer {KEY_PREFIX}..."},
+            {"error": f"Logga in, eller skicka en nyckel från Reknir: Authorization: Bearer {KEY_PREFIX}..."},
             status_code=401,
-            headers={"WWW-Authenticate": "Bearer"},
+            headers={"WWW-Authenticate": " ".join(["Bearer", ", ".join(details)]).strip()},
         )
 
 

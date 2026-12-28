@@ -45,6 +45,8 @@ interface ServiceAccount {
   access_level: AccessLevel
   company_ids: number[]
   api_key_last_used_at: string | null
+  /** Set when the program signs in instead of using a key */
+  oauth_host: string | null
   created_at: string
 }
 
@@ -410,7 +412,7 @@ export default function Users() {
       <div className="flex items-center justify-between mt-10">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Bot-konton</h2>
-          <p className="text-gray-500 mt-1">Hantera bot-användare för automatisering (t.ex. MCP)</p>
+          <p className="text-gray-500 mt-1">AI-program och egna skript som når Reknir med en nyckel. AI-program som loggar in själva visas här när du har tillåtit dem.</p>
         </div>
         <button
           onClick={() => setShowCreateBotModal(true)}
@@ -453,6 +455,11 @@ export default function Users() {
                         <div className="text-xs text-gray-400">
                           Skapad {new Date(sa.created_at).toLocaleDateString('sv-SE')}
                         </div>
+                        {sa.oauth_host && (
+                          <div className="text-xs text-gray-500">
+                            Loggar in från {['localhost', '127.0.0.1', '::1'].includes(sa.oauth_host) ? 'en dator' : sa.oauth_host}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </td>
@@ -465,7 +472,7 @@ export default function Users() {
                       title={ACCESS_LEVELS.find((l) => l.value === sa.access_level)?.description}
                       className="text-sm border border-gray-300 rounded-lg px-2 py-1 disabled:opacity-50"
                     >
-                      {ACCESS_LEVELS.map((level) => (
+                      {ACCESS_LEVELS.filter((level) => !sa.oauth_host || level.value !== 'full').map((level) => (
                         <option key={level.value} value={level.value}>{level.label}</option>
                       ))}
                     </select>
@@ -498,13 +505,15 @@ export default function Users() {
                         <Building2 className="w-4 h-4" />
                         Företag
                       </button>
-                      <button
-                        onClick={() => handleRotateKey(sa.id)}
-                        className="text-amber-600 hover:text-amber-900 flex items-center gap-1"
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                        Rotera nyckel
-                      </button>
+                      {!sa.oauth_host && (
+                        <button
+                          onClick={() => handleRotateKey(sa.id)}
+                          className="text-amber-600 hover:text-amber-900 flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          Rotera nyckel
+                        </button>
+                      )}
                       {sa.is_active && (
                         <button
                           onClick={() => handleDeactivateServiceAccount(sa.id)}

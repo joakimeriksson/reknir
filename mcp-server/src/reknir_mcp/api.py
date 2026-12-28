@@ -10,11 +10,14 @@ import asyncio
 import re
 from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
 KEY_PREFIX = "rknr_"
+# A key, or what a program gets when it signs in
+CREDENTIALS = (KEY_PREFIX, "rkna_")
 # Rows read from Reknir when the filtering is done here
 MAX_ROWS = 1000
 VERIFICATION_NUMBER = re.compile(r"^\s*([A-Za-zÅÄÖåäö]+)\s*-?\s*(\d+)\s*$")
@@ -62,6 +65,18 @@ class Reknir:
             raise Unreachable("Reknir svarar inte just nu. Försök igen om en stund.")
         return response.status_code == 200
 
+    async def sign_in_page(self) -> str | None:
+        """Where a program finds out how to sign in, or None when this Reknir only takes keys."""
+        well_known = "/.well-known/oauth-protected-resource"
+        try:
+            response = await self._http.get(well_known)
+        except httpx2.HTTPError as exc:
+            raise Unreachable("Reknir svarar inte just nu. Försök igen om en stund.") from exc
+        if response.status_code != 200:
+            return None
+        url = urlsplit(response.json()["resource"])
+        return f"{url.scheme}://{url.netloc}{well_known}{url.path}"
+
 
 class Session:
     """What one tool call needs: the key it came with, and the company and year it is about."""
@@ -76,9 +91,11 @@ class Session:
             return response
         reason = _reason(response)
         if response.status_code == 401:
-            raise ToolError("Reknir godtar inte nyckeln. Den kan vara spärrad. Skapa en ny under Användare i Reknir.")
+            raise ToolError(
+                "Reknir godtar inte anslutningen längre. Anslut på nytt, eller skapa en ny nyckel under Användare."
+            )
         if response.status_code == 403:
-            raise ToolError(f"Nyckeln har inte rätt till detta. {reason}".strip())
+            raise ToolError(f"Anslutningen har inte rätt till detta. {reason}".strip())
         if response.status_code == 404:
             raise ToolError(f"Finns inte i Reknir. {reason}".strip())
         if response.status_code < 500:
@@ -95,7 +112,7 @@ class Session:
         """The company asked for, or the only one the key has."""
         companies = await self.get("/api/companies/")
         if not companies:
-            raise ToolError("Nyckeln har inget företag. Välj företag för bot-kontot under Användare i Reknir.")
+            raise ToolError("Anslutningen har inget företag. Välj företag för bot-kontot under Användare i Reknir.")
         if company_id is None and len(companies) == 1:
             return companies[0]
         for company in companies:
@@ -103,8 +120,8 @@ class Session:
                 return company
         listing = ", ".join(f"{c['id']} = {c['name']}" for c in companies)
         if company_id is None:
-            raise ToolError(f"Nyckeln gäller flera företag. Ange company_id: {listing}.")
-        raise ToolError(f"Nyckeln har inget företag med id {company_id}. Välj bland: {listing}.")
+            raise ToolError(f"Anslutningen gäller flera företag. Ange company_id: {listing}.")
+        raise ToolError(f"Anslutningen har inget företag med id {company_id}. Välj bland: {listing}.")
 
     async def fiscal_year(self, company: dict, label: str | None = None, at: date | None = None) -> dict:
         """The year with this label, or the one with the date ``at`` (today when not given)."""
