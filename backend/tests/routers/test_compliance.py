@@ -265,3 +265,50 @@ def test_aging_and_cash_flow_reports(client, auth_headers, db_session, ledger, t
     assert cash["months"][0]["inflow"] == 300 and cash["months"][0]["by_category"]["sales"] == 300
     assert cash["months"][1]["outflow"] == 120 and cash["months"][1]["by_category"]["purchases"] == -120
     assert cash["closing"] == 180
+
+
+def test_admin_moves_the_lock_back_with_a_reason(client, auth_headers, admin_auth_headers, db_session, ledger):
+    company, fy, accounts = ledger
+    for day in (date(2025, 2, 10), date(2025, 5, 10)):
+        _post(client, auth_headers, company, fy, accounts, day)
+    url = f"/api/companies/{company.id}/period-locks"
+    body = {"locked_through": "2025-03-31", "reason": "Fel konto i maj"}
+    assert client.post(f"{url}/move-back", json=body, headers=admin_auth_headers).status_code == 400  # nothing locked
+    assert client.post(url, json={"locked_through": "2025-06-30"}, headers=auth_headers).status_code == 201
+
+    assert client.post(f"{url}/move-back", json=body, headers=auth_headers).status_code == 403
+    for wrong in ({"locked_through": "2025-06-30"}, {"locked_through": "2025-07-31"}, {"reason": "  "}):
+        assert client.post(f"{url}/move-back", json=body | wrong, headers=admin_auth_headers).status_code == 400
+    assert client.get(url, headers=auth_headers).json()["locked_through"] == "2025-06-30"
+
+    r = client.post(f"{url}/move-back", json=body, headers=admin_auth_headers)
+    assert r.status_code == 201, r.text
+    status = client.get(url, headers=auth_headers).json()
+    assert status["locked_through"] == "2025-03-31"
+    assert [h["locked_through"] for h in status["history"]] == ["2025-03-31", "2025-06-30"]
+    assert status["history"][0]["note"] == "Flyttat bakåt från 2025-06-30: Fel konto i maj"
+    assert db_session.query(AuditLog).filter(AuditLog.summary.contains("Fel konto i maj")).count() == 1
+
+    db_session.expire_all()
+    locked = {v.transaction_date: v.locked for v in db_session.query(Verification)}
+    assert locked == {date(2025, 2, 10): True, date(2025, 5, 10): False}
+    assert _post(client, auth_headers, company, fy, accounts, date(2025, 3, 31)).status_code == 403
+    assert _post(client, auth_headers, company, fy, accounts, date(2025, 5, 11)).status_code == 201
+
+    # and it can be locked again
+    assert client.post(url, json={"locked_through": "2025-06-30"}, headers=auth_headers).status_code == 201
+    assert _post(client, auth_headers, company, fy, accounts, date(2025, 5, 12)).status_code == 403
+
+
+def test_moving_the_lock_back_leaves_closed_years_closed(client, auth_headers, admin_auth_headers, db_session, ledger):
+    company, fy, accounts = ledger
+    _post(client, auth_headers, company, fy, accounts, date(2025, 5, 10))
+    url = f"/api/companies/{company.id}/period-locks"
+    assert client.post(url, json={"locked_through": "2025-12-31"}, headers=auth_headers).status_code == 201
+    db_session.get(FiscalYear, fy.id).is_closed = True
+    db_session.commit()
+    body = {"locked_through": "2024-12-31", "reason": "Test"}
+    assert client.post(f"{url}/move-back", json=body, headers=admin_auth_headers).status_code == 201
+    db_session.expire_all()
+    assert db_session.query(Verification).one().locked is True
+    assert _post(client, auth_headers, company, fy, accounts, date(2025, 5, 11)).status_code == 403

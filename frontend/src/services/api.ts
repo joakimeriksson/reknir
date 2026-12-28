@@ -125,6 +125,8 @@ export const companyApi = {
   deadlines: (id: number) => api.get<Deadline[]>(`/companies/${id}/deadlines`),
   lockPeriod: (id: number, data: { locked_through: string; note?: string }) =>
     api.post<PeriodLockEntry>(`/companies/${id}/period-locks`, data),
+  movePeriodLockBack: (id: number, data: { locked_through: string; reason: string }) =>
+    api.post<PeriodLockEntry>(`/companies/${id}/period-locks/move-back`, data),
   initializeDefaults: (id: number, fiscalYearId?: number) =>
     api.post<{ message: string; default_accounts_configured: number }>(
       `/companies/${id}/initialize-defaults`,

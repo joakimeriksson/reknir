@@ -18,7 +18,7 @@ from app.models.user import User
 from app.models.verification import Verification
 from app.models.year_end_closing import ClosingStatus, YearEndClosing
 from app.schemas.company import CompanyCreate, CompanyResponse, CompanyUpdate
-from app.schemas.compliance import PeriodLockCreate, PeriodLockResponse, PeriodLockStatus
+from app.schemas.compliance import PeriodLockCreate, PeriodLockMoveBack, PeriodLockResponse, PeriodLockStatus
 from app.services import (
     ai_context_service,
     company_forms,
@@ -301,9 +301,7 @@ async def get_period_locks(
 ):
     """Effective period lock and the lock history."""
     await verify_company_access(company_id, current_user, db)
-    history = (
-        db.query(PeriodLock).filter(PeriodLock.company_id == company_id).order_by(PeriodLock.created_at.desc()).all()
-    )
+    history = db.query(PeriodLock).filter(PeriodLock.company_id == company_id).order_by(PeriodLock.id.desc()).all()
     return PeriodLockStatus(locked_through=ledger_service.locked_through(db, company_id), history=history)
 
 
@@ -317,11 +315,31 @@ async def lock_period(
     """Lock the books through a date (typically the end of a declared VAT period).
 
     Nothing can be posted on or before that date afterwards; corrections go on a
-    later date. Locks only move forward.
+    later date. This only moves the lock forward; an admin can move it back.
     """
     await verify_company_access(company_id, current_user, db)
     try:
         lock = ledger_service.lock_period(db, company_id, body.locked_through, current_user, body.note)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    db.commit()
+    db.refresh(lock)
+    return lock
+
+
+@router.post(
+    "/{company_id}/period-locks/move-back", response_model=PeriodLockResponse, status_code=status.HTTP_201_CREATED
+)
+async def move_period_lock_back(
+    company_id: int,
+    body: PeriodLockMoveBack,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin: open part of a locked period again, with a reason that stays in the history."""
+    await verify_company_access(company_id, current_user, db)
+    try:
+        lock = ledger_service.move_lock_back(db, company_id, body.locked_through, current_user, body.reason)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     db.commit()

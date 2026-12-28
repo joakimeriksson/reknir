@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import desc, func, inspect, or_
+from sqlalchemy import desc, inspect, or_
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
@@ -80,8 +80,8 @@ def upcoming_verification_number(db: Session, company_id: int, series: str, fisc
 
 
 def locked_through(db: Session, company_id: int) -> date | None:
-    value = db.query(func.max(PeriodLock.locked_through)).filter(PeriodLock.company_id == company_id).scalar()
-    return value
+    newest = db.query(PeriodLock).filter(PeriodLock.company_id == company_id).order_by(PeriodLock.id.desc()).first()
+    return newest.locked_through if newest else None
 
 
 def first_open_day(db: Session, company_id: int, day: date) -> date:
@@ -139,7 +139,7 @@ def assert_period_open(db: Session, company_id: int, transaction_date: date, *, 
 def lock_period(db: Session, company_id: int, through: date, user: User | None, note: str | None = None) -> PeriodLock:
     """Lock the books through ``through`` and mark every verification up to it as locked.
 
-    A lock only moves forward; re-opening is a deliberate, separate action.
+    This only moves the lock forward; see move_lock_back for the other way.
     """
     current = locked_through(db, company_id)
     if current is not None and through < current:
@@ -157,6 +157,38 @@ def lock_period(db: Session, company_id: int, through: date, user: User | None, 
         Verification.transaction_date <= through,
         Verification.locked.is_(False),
     ).update({"locked": True}, synchronize_session=False)
+    db.flush()
+    return lock
+
+
+def move_lock_back(db: Session, company_id: int, through: date, user: User | None, reason: str) -> PeriodLock:
+    """Open the books after ``through`` again, for a correction that must be dated there.
+
+    A new row with the reason, so the history shows both the lock and that it was moved.
+    Closed years stay closed, and so do their verifications.
+    """
+    current = locked_through(db, company_id)
+    if current is None:
+        raise ValueError("Ingen period är låst")
+    if through >= current:
+        raise ValueError(f"Perioden är låst t.o.m. {current.isoformat()}. Välj ett tidigare datum.")
+    if not reason.strip():
+        raise ValueError("Skriv varför låset flyttas bakåt")
+    lock = PeriodLock(
+        company_id=company_id,
+        locked_through=through,
+        note=f"Flyttat bakåt från {current.isoformat()}: {reason.strip()}",
+        created_by=user.id if user else None,
+        created_at=datetime.utcnow(),
+    )
+    db.add(lock)
+    closed_years = db.query(FiscalYear.id).filter(FiscalYear.company_id == company_id, FiscalYear.is_closed.is_(True))
+    db.query(Verification).filter(
+        Verification.company_id == company_id,
+        Verification.transaction_date > through,
+        or_(Verification.fiscal_year_id.is_(None), Verification.fiscal_year_id.not_in(closed_years)),
+        Verification.locked.is_(True),
+    ).update({"locked": False}, synchronize_session=False)
     db.flush()
     return lock
 

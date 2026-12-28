@@ -2580,6 +2580,19 @@ def complete(
     }
 
 
+def get_for_reopen(db: Session, fiscal_year: FiscalYear) -> YearEndClosing | None:
+    """The closing to reopen. A year closed before Reknir had year-end closing has no
+    record of it, so one is made: like any year whose bokslut was made elsewhere."""
+    closing = get_closing(db, fiscal_year)
+    if closing is None and fiscal_year.is_closed:
+        closing = YearEndClosing(
+            company_id=fiscal_year.company_id, fiscal_year_id=fiscal_year.id, status=ClosingStatus.CLOSED_ELSEWHERE
+        )
+        db.add(closing)
+        db.flush()
+    return closing
+
+
 def reopen(
     db: Session, company: Company, fiscal_year: FiscalYear, closing: YearEndClosing, user: User | None, reason: str
 ) -> dict:
@@ -3127,11 +3140,15 @@ def overview(
         and profile.has_profit_appropriation
         else None,
         "can_reopen": bool(
-            closing
-            and closing.status in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
-            and not closing.declaration_filed_on
-            and not closing.annual_report_filed_on
-            and not closing.appropriation_verification_id
+            status_of(fiscal_year, closing) in (ClosingStatus.COMPLETED, ClosingStatus.CLOSED_ELSEWHERE)
+            and not (
+                closing
+                and (
+                    closing.declaration_filed_on
+                    or closing.annual_report_filed_on
+                    or closing.appropriation_verification_id
+                )
+            )
             and not (following is not None and following.is_closed)
         ),
         "is_admin": bool(user and user.is_admin),

@@ -52,5 +52,6 @@ class FiscalYearResponse(FiscalYearBase):
     id: int
     company_id: int
     is_current: bool = Field(default=False, description="Whether this fiscal year is currently active")
+    account_count: int | None = Field(default=None, description="Accounts in the year's chart (only when listing)")
 
     model_config = ConfigDict(from_attributes=True)

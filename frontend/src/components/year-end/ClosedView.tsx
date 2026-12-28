@@ -125,8 +125,14 @@ export default function ClosedView({ overview, onChanged }: Props) {
       >
         <div className="space-y-3 text-sm text-gray-700">
           <p>
-            Bokslutets verifikationer rättas med motverifikationer i båda åren, så att inget raderas. Året öppnas och
-            nästa års ingående balanser uppdateras. Händelsen sparas med ditt namn och förklaringen.
+            {overview.status === 'closed_elsewhere'
+              ? 'Året öppnas så att det går att bokföra och göra bokslut för det i Reknir. Inga verifikationer ändras.'
+              : 'Bokslutets verifikationer rättas med motverifikationer i båda åren, så att inget raderas. Året öppnas och nästa års ingående balanser uppdateras.'}{' '}
+            Händelsen sparas med ditt namn och förklaringen.
+          </p>
+          <p>
+            Är perioden låst går det ändå inte att bokföra rättelser i året. Då behöver låset flyttas bakåt under
+            Företagsinställningar → Räkenskapsår.
           </p>
           <label className="label" htmlFor="reopen-reason">
             Varför öppnas året igen?

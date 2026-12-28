@@ -22,8 +22,16 @@ def test_holiday_shift():
 
 
 def test_ink2_and_annual_report_dates():
-    assert ds.ink2_due_date(date(2026, 12, 31)) == date(2027, 7, 1)
-    assert ds.ink2_due_date(date(2026, 4, 30)) == date(2026, 11, 2)  # 1 Nov 2026 is a Sunday
+    # the dates Skatteverket lists for aktiebolag
+    assert ds.ink2_due_date(date(2027, 4, 30)) == date(2027, 12, 1)
+    assert ds.ink2_due_date(date(2026, 6, 30)) == date(2027, 1, 15)
+    assert ds.ink2_due_date(date(2026, 8, 31)) == date(2027, 4, 1)
+    assert ds.ink2_due_date(date(2026, 12, 31)) == date(2027, 8, 2)  # 1 Aug 2027 is a Sunday
+
+
+def test_sole_trader_return_is_due_in_may():
+    assert ds.ne_due_date(date(2026, 12, 31)) == date(2027, 5, 3)  # 2 May 2027 is a Sunday
+    assert ds.ne_due_date(date(2027, 12, 31)) == date(2028, 5, 2)
 
 
 def test_upcoming_deadlines_api(client, auth_headers, db_session, test_company_with_fiscal_year):
@@ -38,7 +46,7 @@ def test_upcoming_deadlines_api(client, auth_headers, db_session, test_company_w
     db_session.commit()
     # fiscal year 2025 -> annual deadlines fall in 2026; look at them from March 2026
     ab_items = {d.kind: d for d in ds.upcoming_deadlines(db_session, company, today=date(2026, 3, 1))}
-    assert ab_items["ink2"].due == date(2026, 7, 1)
+    assert ab_items["ink2"].due == date(2026, 8, 3)  # 1 Aug 2026 is a Saturday
     assert ab_items["annual_report"].due == date(2026, 7, 31)
     assert ab_items["annual_meeting"].due == date(2026, 6, 30)
     response = client.get(f"/api/companies/{company.id}/deadlines", headers=auth_headers)
