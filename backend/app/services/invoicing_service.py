@@ -32,7 +32,7 @@ from app.models.invoice import (
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.invoice import InvoiceCreate, MarkPaidRequest, SupplierInvoiceCreate
-from app.services import reverse_charge
+from app.services import ledger_service, reverse_charge
 from app.services.attachment_service import ATTACHMENTS_DIR
 from app.services.invoice_service import (
     NOT_VAT_REGISTERED,
@@ -104,6 +104,7 @@ def create_invoice(db: Session, data: InvoiceCreate) -> Invoice:
     if vat and not company.is_vat_registered:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NOT_VAT_REGISTERED)
 
+    ledger_service.lock_books(db, data.company_id)
     last_number = (
         db.query(func.max(Invoice.invoice_number))
         .filter(Invoice.company_id == data.company_id, Invoice.invoice_series == data.invoice_series)
@@ -336,6 +337,7 @@ def create_supplier_invoice(db: Session, data: SupplierInvoiceCreate) -> Supplie
     net = sum((line["net_amount"] for line in lines), ZERO)
     vat = sum((line["vat_amount"] for line in lines), ZERO)
 
+    ledger_service.lock_books(db, data.company_id)
     last = (
         db.query(SupplierInvoice)
         .filter(SupplierInvoice.company_id == data.company_id)

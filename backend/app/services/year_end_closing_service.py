@@ -2856,9 +2856,11 @@ def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: Y
         for line in entry.lines:
             if line.account_number not in names and account_service.is_periodiseringsfond_account(line.account_number):
                 names[line.account_number] = f"Periodiseringsfond {fund_year(line.account_number, tax_year)}"
-    first = ledger_service.next_verification_number(db, company.id, series, fiscal_year.id)
+    first = ledger_service.upcoming_verification_number(db, company.id, series, fiscal_year.id)
     next_series = series_for_year(db, company.id, next_year.id) if next_year else "B"
-    next_first = ledger_service.next_verification_number(db, company.id, next_series, next_year.id) if next_year else 1
+    next_first = (
+        ledger_service.upcoming_verification_number(db, company.id, next_series, next_year.id) if next_year else 1
+    )
     next_names = dict(names)
     if next_year is not None:
         next_names.update({n: a.name for n, a in _accounts_by_number(db, next_year).items()})

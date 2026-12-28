@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import desc, func, or_
+from sqlalchemy import desc, func, inspect, or_
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
+from app.models.company import Company
 from app.models.compliance import PeriodLock, VerificationGapExplanation
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
@@ -38,8 +39,28 @@ class VerificationImmutableError(Exception):
 # ---------------------------------------------------------------------------
 
 
+def lock_books(db: Session, company_id: int) -> None:
+    """Wait for anyone else who is booking in the company, and keep the next one waiting until this is saved.
+
+    Two at the same time would otherwise take the same number, and the one who saves
+    last would overwrite the account balances of the other.
+    """
+    # FOR NO KEY UPDATE: others can still save what only refers to the company, such as a receipt
+    db.query(Company.id).filter(Company.id == company_id).with_for_update(key_share=True).first()
+    # Balances read before the wait may be old. Those changed here are not, they are from this transaction
+    for record in list(db.identity_map.values()):
+        if isinstance(record, Account) and not inspect(record).modified:
+            db.expire(record)
+
+
 def next_verification_number(db: Session, company_id: int, series: str, fiscal_year_id: int) -> int:
-    """Next number in ``series`` within one fiscal year (numbering restarts every year)."""
+    """The number for a verification that is booked now. Nobody else gets it, see lock_books."""
+    lock_books(db, company_id)
+    return upcoming_verification_number(db, company_id, series, fiscal_year_id)
+
+
+def upcoming_verification_number(db: Session, company_id: int, series: str, fiscal_year_id: int) -> int:
+    """Next number in ``series`` within one fiscal year (numbering restarts every year). Only to show."""
     last = (
         db.query(Verification.verification_number)
         .filter(
