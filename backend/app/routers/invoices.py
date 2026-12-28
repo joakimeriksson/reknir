@@ -19,7 +19,11 @@ from app.models.user import User
 from app.schemas.attachment import AttachmentLinkCreate, EntityAttachmentItem
 from app.schemas.invoice import InvoiceCreate, InvoiceListItem, InvoiceResponse, InvoiceUpdate, MarkPaidRequest
 from app.services.attachment_service import ATTACHMENTS_DIR
-from app.services.invoice_service import create_invoice_payment_verification, create_invoice_verification
+from app.services.invoice_service import (
+    NOT_VAT_REGISTERED,
+    create_invoice_payment_verification,
+    create_invoice_verification,
+)
 from app.services.pdf_service import generate_invoice_pdf
 
 router = APIRouter()
@@ -85,6 +89,9 @@ async def create_invoice(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Betalningsuppgifter saknas. Ange betalningstyp i företagsinställningarna innan du skapar fakturor.",
         )
+
+    if total_vat and not company.is_vat_registered:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NOT_VAT_REGISTERED)
 
     # Validate that required fields for the payment type are configured
     from app.models.company import PaymentType
@@ -276,6 +283,10 @@ async def send_invoice(
     # Get customer and company (needed for PDF)
     customer = db.query(Customer).filter(Customer.id == invoice.customer_id).first()
     company = db.query(Company).filter(Company.id == invoice.company_id).first()
+
+    # A draft may be older than the rule in create_invoice, or than a change of registration
+    if invoice.vat_amount and not company.is_vat_registered:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NOT_VAT_REGISTERED)
 
     # Update status BEFORE generating PDF so it shows correct status
     invoice.status = InvoiceStatus.ISSUED

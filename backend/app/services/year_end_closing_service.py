@@ -1546,7 +1546,11 @@ def cutoff_candidates(db: Session, company: Company, fiscal_year: FiscalYear) ->
                 "total_amount": _d(inv.total_amount),
                 "vat_amount": _d(inv.vat_amount),
                 "open_amount": open_amount,
-                "open_vat": _kr_ore(_d(inv.vat_amount) * open_amount / _d(inv.total_amount)),
+                "open_vat": (
+                    _kr_ore(_d(inv.vat_amount) * open_amount / _d(inv.total_amount))
+                    if company.is_vat_registered
+                    else ZERO
+                ),
                 "later_payments": [{"date": p.payment_date, "amount": _d(p.amount)} for p in later],
             }
         )
@@ -1557,8 +1561,24 @@ def _kr_ore(amount: Decimal) -> Decimal:
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, ratio: Decimal, customer: bool):
-    """Revenue/cost lines and VAT lines for a share (ratio) of an invoice, by account number."""
+def _deducted_input_vat(db: Session, verification_id: int) -> bool:
+    from app.models.verification import TransactionLine
+
+    return (
+        db.query(TransactionLine.id)
+        .join(Account, Account.id == TransactionLine.account_id)
+        .filter(TransactionLine.verification_id == verification_id, Account.account_number.between(2640, 2649))
+        .first()
+        is not None
+    )
+
+
+def _invoice_lines(
+    db: Session, company: Company, fiscal_year: FiscalYear, inv, ratio: Decimal, customer: bool, vat_is_cost: bool
+):
+    """Revenue/cost lines and VAT lines for a share (ratio) of an invoice, by account number.
+
+    ``vat_is_cost``: the VAT on a supplier invoice belongs to the cost, for a company that may not deduct it."""
     from app.models.default_account import DefaultAccountType
     from app.services import default_account_service
 
@@ -1577,7 +1597,9 @@ def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, 
                 number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT, 6570)
         net_by_account[number] += _kr_ore(_d(line.net_amount) * ratio)
         vat = _kr_ore(_d(line.vat_amount) * ratio)
-        if vat:
+        if vat and vat_is_cost and not customer:
+            net_by_account[number] += vat
+        elif vat:
             if customer:
                 account = default_account_service.get_vat_outgoing_account_for_rate(
                     db, company.id, fiscal_year.id, Decimal(str(float(line.vat_rate)))
@@ -1621,7 +1643,8 @@ def book_cutoff(
             customer = c["kind"] == "customer"
             inv = db.get(Invoice if customer else SupplierInvoice, c["id"])
             ratio = c["open_amount"] / c["total_amount"]
-            nets, vats = _invoice_lines(db, company, fiscal_year, inv, ratio, customer)
+            vat_is_cost = not company.is_vat_registered
+            nets, vats = _invoice_lines(db, company, fiscal_year, inv, ratio, customer, vat_is_cost)
             lines = _cutoff_lines(nets, vats, c["open_amount"], receivable if customer else payable, customer)
             verification = ledger_service.post_verification(
                 db,
@@ -1653,7 +1676,9 @@ def book_cutoff(
                         "omfattar det datumet. Lägg upp året först."
                     )
                 share = _d(payment.amount) / c["total_amount"]
-                p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer)
+                # the correction reverses the payment as it was booked, also if VAT was deducted by mistake
+                payment_vat_is_cost = vat_is_cost and not _deducted_input_vat(db, payment.verification_id)
+                p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer, payment_vat_is_cost)
                 correction = [
                     PostingLine(line.account_number, debit=line.credit, credit=line.debit)
                     for line in _cutoff_lines(

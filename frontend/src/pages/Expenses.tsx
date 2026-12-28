@@ -778,7 +778,7 @@ export default function Expenses() {
                         ))}
                       </select>
                     </div>
-                    <div>
+                    <div className={selectedCompany?.is_vat_registered === false ? 'hidden' : ''}>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
                         Momskonto
                       </label>

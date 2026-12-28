@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -31,6 +31,7 @@ from app.services.invoice_service import (
     create_supplier_invoice_payment_verification,
     create_supplier_invoice_verification,
 )
+from app.services.pdf_service import format_sek
 
 router = APIRouter()
 
@@ -56,15 +57,52 @@ def _propagate_invoice_attachments_to_verification(db: Session, invoice_id: int,
         )
 
 
+def _find_duplicate(db: Session, supplier: Supplier, invoice_number: str) -> SupplierInvoice | None:
+    """An invoice from the same supplier with the same number. Cancelled ones do not count."""
+    return (
+        db.query(SupplierInvoice)
+        .filter(
+            SupplierInvoice.supplier_id == supplier.id,
+            func.lower(func.trim(SupplierInvoice.supplier_invoice_number)) == invoice_number.strip().lower(),
+            SupplierInvoice.status != InvoiceStatus.CANCELLED,
+        )
+        .order_by(SupplierInvoice.id)
+        .first()
+    )
+
+
 @router.post("/", response_model=SupplierInvoiceResponse, status_code=status.HTTP_201_CREATED)
 async def create_supplier_invoice(
     invoice_data: SupplierInvoiceCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a new supplier invoice (register incoming invoice)"""
+    """Create a new supplier invoice (register incoming invoice)
+
+    409 if the supplier already has an invoice with the same number, unless ``allow_duplicate``.
+    """
     # Verify user has access to this company
     await verify_company_access(invoice_data.company_id, current_user, db)
+
+    supplier = (
+        db.query(Supplier)
+        .filter(Supplier.id == invoice_data.supplier_id, Supplier.company_id == invoice_data.company_id)
+        .first()
+    )
+    if not supplier:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leverantören finns inte i företaget")
+
+    if not invoice_data.allow_duplicate:
+        duplicate = _find_duplicate(db, supplier, invoice_data.supplier_invoice_number)
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Faktura {duplicate.supplier_invoice_number} från {supplier.name} finns redan "
+                    f"(löpnummer {duplicate.our_invoice_number}, fakturadatum {duplicate.invoice_date.isoformat()}, "
+                    f"{format_sek(duplicate.total_amount)} kr)."
+                ),
+            )
 
     # Get next internal tracking number
     last_invoice = (

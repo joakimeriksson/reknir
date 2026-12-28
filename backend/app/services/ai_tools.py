@@ -144,12 +144,17 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "list_verifications",
-            "description": "Lista verifikationer. Kan filtreras på datum.",
+            "description": "Lista verifikationer. Kan filtreras på datum, text och konto.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "start_date": {"type": "string", "description": "Startdatum (YYYY-MM-DD)"},
                     "end_date": {"type": "string", "description": "Slutdatum (YYYY-MM-DD)"},
+                    "search": {
+                        "type": "string",
+                        "description": "Text i verifikationen, t.ex. en leverantörs namn, eller ett nummer som A12",
+                    },
+                    "account_number": {"type": "integer", "description": "Bara verifikationer med detta konto"},
                 },
                 "required": [],
             },
@@ -255,8 +260,9 @@ TOOL_DEFINITIONS = [
                 "properties": {
                     "status": {
                         "type": "string",
-                        "description": "Filtrera på status: draft, registered, paid, cancelled",
-                        "enum": ["draft", "registered", "paid", "cancelled"],
+                        "description": "Filtrera på status: draft, issued (registrerad), cancelled. "
+                        "Om fakturan är betald står i payment_status.",
+                        "enum": ["draft", "issued", "cancelled"],
                     },
                 },
                 "required": [],
@@ -319,8 +325,15 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "get_vat_report",
-            "description": "Hämta momsrapport för företaget.",
-            "parameters": {"type": "object", "properties": {}, "required": []},
+            "description": "Hämta momsrapport för en period. Utan datum gäller hela det valda räkenskapsåret.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_date": {"type": "string", "description": "Periodens första dag (YYYY-MM-DD)"},
+                    "end_date": {"type": "string", "description": "Periodens sista dag (YYYY-MM-DD)"},
+                },
+                "required": [],
+            },
         },
     },
     {
@@ -579,11 +592,11 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "description": {"type": "string", "description": "Beskrivning av utlägget"},
-                    "amount": {"type": "number", "description": "Belopp exkl. moms"},
+                    "amount": {"type": "number", "description": "Totalt belopp inkl. moms, som på kvittot"},
                     "expense_date": {"type": "string", "description": "Datum (YYYY-MM-DD)"},
                     "employee_name": {"type": "string", "description": "Anställds namn"},
                     "expense_account_id": {"type": "integer", "description": "Kostnadskontots ID"},
-                    "vat_amount": {"type": "number", "description": "Momsbelopp i kronor (0 om ej momsregistrerad)"},
+                    "vat_amount": {"type": "number", "description": "Momsbelopp i kronor, som på kvittot"},
                 },
                 "required": ["description", "amount", "expense_date"],
             },
@@ -630,7 +643,12 @@ async def _dispatch_tool(
         return await api_client.get_account_ledger(args["account_id"], fiscal_year_id)
     elif tool_name == "list_verifications":
         return await api_client.list_verifications(
-            company_id, fiscal_year_id, args.get("start_date"), args.get("end_date")
+            company_id,
+            fiscal_year_id,
+            args.get("start_date"),
+            args.get("end_date"),
+            args.get("search"),
+            args.get("account_number"),
         )
     elif tool_name == "get_verification":
         return await api_client.get_verification(args["verification_id"])
@@ -659,7 +677,14 @@ async def _dispatch_tool(
     elif tool_name == "get_income_statement":
         return await api_client.get_income_statement(company_id, fiscal_year_id)
     elif tool_name == "get_vat_report":
-        return await api_client.get_vat_report(company_id, fiscal_year_id)
+        start_date, end_date = args.get("start_date"), args.get("end_date")
+        if not (start_date and end_date):
+            years = await api_client.list_fiscal_years(company_id)
+            year = next((y for y in years if y["id"] == fiscal_year_id), None)
+            if year is None:
+                raise ValueError("Ange start_date och end_date för momsperioden")
+            start_date, end_date = start_date or year["start_date"], end_date or year["end_date"]
+        return await api_client.get_vat_report(company_id, start_date, end_date)
     elif tool_name == "list_posting_templates":
         return await api_client.list_posting_templates(company_id)
 

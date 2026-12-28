@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import desc, func
+from sqlalchemy import String, cast, desc, func, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -129,6 +129,8 @@ async def list_verifications(
     start_date: date | None = None,
     end_date: date | None = None,
     series: str | None = None,
+    search: str | None = Query(None, description="Text in the description or on a line, or a number such as A12"),
+    account_number: int | None = Query(None, description="Only verifications with a line on this account"),
     limit: int = Query(100, le=1000),
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -160,6 +162,19 @@ async def list_verifications(
         query = query.filter(Verification.transaction_date <= end_date)
     if series:
         query = query.filter(Verification.series == series)
+    if account_number is not None:
+        query = query.filter(
+            Verification.transaction_lines.any(TransactionLine.account.has(Account.account_number == account_number))
+        )
+    if search and search.strip():
+        text = search.strip()
+        query = query.filter(
+            or_(
+                Verification.description.icontains(text, autoescape=True),
+                Verification.transaction_lines.any(TransactionLine.description.icontains(text, autoescape=True)),
+                func.lower(Verification.series + cast(Verification.verification_number, String)) == text.lower(),
+            )
+        )
 
     results = (
         query.order_by(desc(Verification.transaction_date), desc(Verification.verification_number))

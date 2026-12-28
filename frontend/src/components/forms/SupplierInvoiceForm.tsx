@@ -4,7 +4,8 @@ import { supplierInvoiceApi, attachmentApi } from '@/services/api'
 import AttachmentManager from '@/components/AttachmentManager'
 import AccountCombobox from '@/components/forms/AccountCombobox'
 import type { Supplier, Account, InvoiceLine, EntityAttachment } from '@/types'
-import { getErrorMessage } from '@/utils/errors'
+import { getErrorMessage, type ApiErrorResponse } from '@/utils/errors'
+import { useCompany } from '@/contexts/CompanyContext'
 
 // ============================================================================
 // Types & Interfaces
@@ -75,6 +76,8 @@ export default function SupplierInvoiceForm({
   onAttachmentsChange,
   onAttachmentClick,
 }: SupplierInvoiceFormProps) {
+  const { selectedCompany } = useCompany()
+  const vatRegistered = selectedCompany?.is_vat_registered ?? true
   const [supplierId, setSupplierId] = useState<number>(initialData?.supplierId || 0)
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState(initialData?.supplierInvoiceNumber || '')
   const [invoiceDate, setInvoiceDate] = useState(initialData?.invoiceDate || new Date().toISOString().split('T')[0])
@@ -153,8 +156,8 @@ export default function SupplierInvoiceForm({
     setSaving(true)
     setError(null)
 
-    try {
-      const response = await supplierInvoiceApi.create({
+    const create = (allowDuplicate: boolean) =>
+      supplierInvoiceApi.create({
         company_id: companyId,
         supplier_id: supplierId,
         supplier_invoice_number: supplierInvoiceNumber,
@@ -170,7 +173,16 @@ export default function SupplierInvoiceForm({
           vat_rate: line.vat_rate,
           account_id: line.account_id,
         })),
+        allow_duplicate: allowDuplicate,
       })
+
+    try {
+      const response = await create(false).catch((err: ApiErrorResponse) => {
+        if (err.response?.status !== 409) throw err
+        // the supplier already has an invoice with this number
+        return confirm(`${getErrorMessage(err)}\n\nVill du spara den här också?`) ? create(true) : null
+      })
+      if (!response) return
       const newInvoiceId = response.data.id!
 
       // Link pending attachments to the new supplier invoice
@@ -429,6 +441,11 @@ export default function SupplierInvoiceForm({
             <span>Totalt:</span>
             <span className="font-mono">{totals.totalAmount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
+          {!vatRegistered && (
+            <p className="text-sm text-gray-600 mt-2">
+              Företaget är inte momsregistrerat. Fyll i momsen som på fakturan, så bokförs hela beloppet som kostnad.
+            </p>
+          )}
         </div>
 
         {/* Attachments */}

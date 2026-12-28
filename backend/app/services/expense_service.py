@@ -23,7 +23,7 @@ def create_expense_verification(
 
     # Fiscal year, period lock and next verification number
     from app.routers.verifications import get_next_verification_number
-    from app.services.invoice_service import _account_in_year, get_fiscal_year_for_date
+    from app.services.invoice_service import _account_in_year, cost_and_input_vat, get_fiscal_year_for_date
 
     fiscal_year = get_fiscal_year_for_date(db, expense.company_id, expense.expense_date)
     ledger_service.assert_period_open(db, expense.company_id, expense.expense_date)
@@ -51,20 +51,20 @@ def create_expense_verification(
     if not expense_account:
         raise ValueError(f"Expense account {expense.expense_account_id} not found")
 
-    net_amount = expense.amount - expense.vat_amount
+    cost, vat = cost_and_input_vat(expense.company, expense.amount - expense.vat_amount, expense.vat_amount)
 
     debit_expense_line = TransactionLine(
         verification_id=verification.id,
         account_id=expense_account.id,
-        debit=net_amount,
+        debit=cost,
         credit=Decimal("0"),
         description=expense.description,
     )
     db.add(debit_expense_line)
-    expense_account.current_balance += net_amount
+    expense_account.current_balance += cost
 
-    # Debit: VAT incoming account (if VAT exists)
-    if expense.vat_amount > 0:
+    # Debit: VAT incoming account (if there is VAT to deduct)
+    if vat > 0:
         if not expense.vat_account_id:
             raise ValueError("VAT account must be set when expense has VAT")
 
@@ -75,12 +75,12 @@ def create_expense_verification(
         debit_vat_line = TransactionLine(
             verification_id=verification.id,
             account_id=vat_account.id,
-            debit=expense.vat_amount,
+            debit=vat,
             credit=Decimal("0"),
             description=f"Moms {expense.description}",
         )
         db.add(debit_vat_line)
-        vat_account.current_balance += expense.vat_amount
+        vat_account.current_balance += vat
 
     # Credit: Employee payable account (liability)
     payable_account = _account_in_year(db, employee_payable_account_id, fiscal_year)

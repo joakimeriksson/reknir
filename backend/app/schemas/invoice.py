@@ -201,6 +201,9 @@ class SupplierInvoiceCreate(SupplierInvoiceBase):
     company_id: int
     supplier_id: int
     supplier_invoice_lines: list[SupplierInvoiceLineCreate] = Field(..., min_length=1)
+    allow_duplicate: bool = Field(
+        False, description="Save the invoice even if the supplier already has one with the same invoice number"
+    )
 
     @field_validator("supplier_invoice_lines")
     @classmethod

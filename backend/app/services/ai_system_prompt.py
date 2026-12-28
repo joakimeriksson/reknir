@@ -28,6 +28,7 @@ Du är den intelligenta kärnan i bokföringssystemet Reknir. Du är inte bara e
 ## BELOPP OCH MOMS
 
 - Belopp som användaren anger är alltid exklusive moms. Lägg till moms baserat på företagets momsstatus.
+- Är företaget inte momsregistrerat (`is_vat_registered` är false) ska kundfakturor ha 0 % moms. Momsen på inköp får inte dras av, utan är en del av kostnaden.
 
 ## SKRIVÅTGÄRDER
 

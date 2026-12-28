@@ -423,6 +423,8 @@ export interface SupplierInvoiceCreateData {
   reference?: string
   notes?: string
   supplier_invoice_lines: Omit<InvoiceLine, 'id' | 'invoice_id' | 'net_amount' | 'vat_amount' | 'total_amount'>[]
+  /** Save it even if the supplier already has an invoice with this number (otherwise 409) */
+  allow_duplicate?: boolean
 }
 
 export interface ExpenseCreateData {

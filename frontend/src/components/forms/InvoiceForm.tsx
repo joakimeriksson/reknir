@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { invoiceApi } from '@/services/api'
 import type { Customer, Account, InvoiceLine } from '@/types'
 import { getErrorMessage } from '@/utils/errors'
+import { useCompany } from '@/contexts/CompanyContext'
 
 // ============================================================================
 // Types & Interfaces
@@ -68,6 +69,10 @@ export default function InvoiceForm({
   initialData,
   renderFooter,
 }: InvoiceFormProps) {
+  const { selectedCompany } = useCompany()
+  // a company that is not registered for VAT may not charge it
+  const vatRegistered = selectedCompany?.is_vat_registered ?? true
+  const defaultVatRate = vatRegistered ? 25 : 0
   const [customerId, setCustomerId] = useState<number>(initialData?.customerId || 0)
   const [invoiceDate, setInvoiceDate] = useState(initialData?.invoiceDate || new Date().toISOString().split('T')[0])
   const [dueDate, setDueDate] = useState(initialData?.dueDate || '')
@@ -81,10 +86,10 @@ export default function InvoiceForm({
           quantity: l.quantity || 1,
           unit: l.unit || 'st',
           unit_price: l.unit_price || 0,
-          vat_rate: l.vat_rate ?? 25,
+          vat_rate: vatRegistered ? (l.vat_rate ?? defaultVatRate) : 0,
           account_id: l.account_id,
         }))
-      : [{ description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: 25 }]
+      : [{ description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: defaultVatRate }]
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -102,7 +107,7 @@ export default function InvoiceForm({
   }, [customerId, invoiceDate, customers])
 
   const addLine = () => {
-    setLines([...lines, { description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: 25 }])
+    setLines([...lines, { description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: defaultVatRate }])
   }
 
   const removeLine = (index: number) => {
@@ -331,10 +336,9 @@ export default function InvoiceForm({
                       onChange={(e) => updateLine(index, 'vat_rate', parseFloat(e.target.value))}
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-primary-500"
                     >
-                      <option value={0}>0%</option>
-                      <option value={6}>6%</option>
-                      <option value={12}>12%</option>
-                      <option value={25}>25%</option>
+                      {(vatRegistered ? [0, 6, 12, 25] : [0]).map(rate => (
+                        <option key={rate} value={rate}>{rate}%</option>
+                      ))}
                     </select>
                   </div>
                   <div className="col-span-1">
@@ -395,6 +399,11 @@ export default function InvoiceForm({
             <span>Totalt:</span>
             <span className="font-mono">{totals.totalAmount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
+          {!vatRegistered && (
+            <p className="text-sm text-gray-600 mt-2">
+              Företaget är inte momsregistrerat, så fakturan är utan moms.
+            </p>
+          )}
         </div>
 
         {/* Message */}

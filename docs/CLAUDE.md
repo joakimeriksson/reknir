@@ -227,6 +227,7 @@ Debet:  6xxx Kostnadskonton         [Netto per rad]
 Debet:  2641 Ingående moms 25%      [Moms]
 Kredit: 2440 Leverantörsskulder     [Total]
 ```
+Ett företag som inte är momsregistrerat får inte dra av momsen. Då läggs den på kostnadskontot (`cost_and_input_vat` i `invoice_service.py`, gäller även utlägg och bokslutets obetalda fakturor), och kundfakturor med moms avvisas.
 
 **Bokföring vid betalning:**
 ```
@@ -235,7 +236,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 ```
 
 **API Endpoints:**
-- `POST /api/supplier-invoices/` - Skapa leverantörsfaktura
+- `POST /api/supplier-invoices/` - Skapa leverantörsfaktura (409 om leverantören redan har en faktura med samma nummer, `allow_duplicate` sparar ändå)
 - `GET /api/supplier-invoices/{id}` - Hämta faktura
 - `POST /api/supplier-invoices/{id}/register` - Bokför
 - `POST /api/supplier-invoices/{id}/mark-paid` - Markera betald

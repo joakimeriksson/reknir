@@ -70,6 +70,9 @@
   - Verifikationslista
   - Fakturalistor
   - Kontoutdrag
+- [ ] **Text om momsundantag på kundfakturor**
+  - Ett företag som är momsbefriat ska ange på fakturan att försäljningen är undantagen från momsplikt
+  - Tills dess kan texten skrivas i fältet Meddelande
 
 ### 1.3 Data & Säkerhet
 - [x] **Backup-funktionalitet** (v1.3.0)

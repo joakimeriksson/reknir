@@ -257,7 +257,7 @@ async def book_expense(
 
     Creates accounting entry:
     Debit:  Expense account (e.g., 6540)
-    Debit:  VAT incoming account (e.g., 2641)
+    Debit:  VAT incoming account (e.g., 2641), part of the cost if the company is not VAT registered
     Credit: Employee payable account (e.g., 2890)
     """
     expense = db.query(Expense).filter(Expense.id == expense_id).first()
@@ -281,7 +281,7 @@ async def book_expense(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Expense account must be set before booking"
         )
 
-    if expense.vat_amount > 0 and not expense.vat_account_id:
+    if expense.company.is_vat_registered and expense.vat_amount > 0 and not expense.vat_account_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="VAT account must be set when expense has VAT"
         )
