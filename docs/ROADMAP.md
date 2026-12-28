@@ -138,11 +138,13 @@
   - Föreslår konteringar och öppnar formulär med förpopulerade fält
   - Admin-konfigurerbar (modellval, systemprompt)
 
-- [x] **MCP-server för Claude och andra AI-program**
+- [x] **MCP-server för AI-program**
   - Läser bokföringen med en egen API-nyckel per AI, och känner till bolagsform, moms och bokföringsmetod
   - Guider för kvitto, leverantörsfaktura, kundfaktura, månadsavstämning och momskontroll
   - [x] Förslag från AI:n som en person godkänner i Reknir, även köp från andra EU-länder
-  - [ ] Inloggning med OAuth i stället för en nyckel
+  - [x] Fungerar med alla AI-program som kan skicka en nyckel, till exempel Claude, Codex och Gemini CLI
+  - [ ] Inloggning med OAuth i stället för en nyckel. ChatGPT på webben och Gemini-appen kräver det, och i andra program
+    slipper man kopiera nyckeln
   - [ ] Godkänna flera förslag på en gång
 
 - [ ] **OCR för leverantörsfakturor**

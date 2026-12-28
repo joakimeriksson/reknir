@@ -15,7 +15,14 @@ from reknir_mcp.server import create_server
 
 PATH = "/mcp"
 LOCAL = ["localhost", "127.0.0.1", "[::1]"]
-CLAUDE = ["https://claude.ai", "https://claude.com"]
+# Websites whose AI may connect from the browser. Most connect from their own servers and send no origin at all.
+AI_SITES = [
+    "https://claude.ai",
+    "https://claude.com",
+    "https://chatgpt.com",
+    "https://gemini.google.com",
+    "https://chat.mistral.ai",
+]
 
 
 def bearer_key(headers: Headers) -> str | None:
@@ -52,11 +59,17 @@ class RequireKey:
         )
 
 
-def security(app_url: str | None, extra_hosts: str | None) -> TransportSecuritySettings:
+def _listed(text: str | None) -> list[str]:
+    return [part.strip().rstrip("/") for part in (text or "").split(",") if part.strip()]
+
+
+def security(
+    app_url: str | None, extra_hosts: str | None = None, extra_origins: str | None = None
+) -> TransportSecuritySettings:
     """Only requests to Reknir's own address or to this computer, so another website cannot reach the server
     through somebody's browser."""
-    hosts = [h.strip() for h in (extra_hosts or "").split(",") if h.strip()]
-    origins = [*CLAUDE]
+    hosts = _listed(extra_hosts)
+    origins = [*AI_SITES, *_listed(extra_origins)]
     url = urlsplit(app_url or "")
     if url.hostname:
         hosts.append(url.hostname)
@@ -68,7 +81,9 @@ def security(app_url: str | None, extra_hosts: str | None) -> TransportSecurityS
     )
 
 
-def http_app(reknir: Reknir, app_url: str | None = None, extra_hosts: str | None = None) -> ASGIApp:
+def http_app(
+    reknir: Reknir, app_url: str | None = None, extra_hosts: str | None = None, extra_origins: str | None = None
+) -> ASGIApp:
     server = create_server(reknir)
 
     @server.custom_route("/health", methods=["GET"])
@@ -79,6 +94,6 @@ def http_app(reknir: Reknir, app_url: str | None = None, extra_hosts: str | None
         streamable_http_path=PATH,
         json_response=True,
         stateless_http=True,
-        transport_security=security(app_url, extra_hosts),
+        transport_security=security(app_url, extra_hosts, extra_origins),
     )
     return RequireKey(app, reknir)

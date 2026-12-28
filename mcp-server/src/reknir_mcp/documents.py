@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from PIL import ImageOps
 
-# More pixels than this on the long side are scaled down by Claude anyway
+# More pixels than this on the long side are scaled down by the AI anyway
 LONG_SIDE = 1568
 MAX_TEXT = 20_000
 

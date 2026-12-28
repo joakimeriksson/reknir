@@ -41,7 +41,7 @@ reknir/
 │   │   ├── types/            # TypeScript typer
 │   │   └── App.tsx           # Huvudapplikation
 │   └── package.json
-├── mcp-server/               # MCP-server för AI som Claude (se mcp-server/README.md)
+├── mcp-server/               # MCP-server för AI-program (se mcp-server/README.md)
 ├── receipts/                 # Utläggskvitton
 ├── invoices/                 # Fakturabilagor
 ├── uploads/                  # Uppladdade filer (logotyper)
@@ -476,9 +476,11 @@ företaget. Chatten (`get_company_info`) och MCP-servern använder samma svar. E
 Ett personnummer (enskild firma) lämnas aldrig ut.
 
 **MCP-server (`mcp-server/`):**
-Låter Claude och andra AI-program läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med stdio. Eget paket och
-egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom REST-API:et med nyckeln som
-följde med frågan och sparar inget. Se `mcp-server/README.md` för anslutning, verktyg, guider och tester.
+Låter AI-program som Claude, Codex och Gemini CLI läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med
+stdio. Eget paket och egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom
+REST-API:et med nyckeln som följde med frågan och sparar inget. Verktygens scheman hålls enkla (`_plain` i
+`server.py`), eftersom programmen förstår olika delar av JSON Schema. Se `mcp-server/README.md` för anslutning,
+verktyg, guider och tester.
 
 **Förslag (`services/proposal_service.py`, `/api/proposals`, sidan `/proposals`):**
 En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. Inget bokförs före godkännandet.

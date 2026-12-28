@@ -31,7 +31,7 @@ def main() -> None:
     if args.http:
         import uvicorn
 
-        app = http_app(reknir, app_url, os.environ.get("MCP_ALLOWED_HOSTS"))
+        app = http_app(reknir, app_url, os.environ.get("MCP_ALLOWED_HOSTS"), os.environ.get("MCP_ALLOWED_ORIGINS"))
         port = int(os.environ.get("MCP_PORT", "8080"))
         uvicorn.run(app, host=os.environ.get("MCP_HOST", "127.0.0.1"), port=port)
         return

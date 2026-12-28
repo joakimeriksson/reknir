@@ -1,6 +1,6 @@
 # Reknirs MCP-server
 
-Låter en AI som Claude läsa ett företags bokföring i Reknir, svara på frågor och lägga förslag på hur något ska bokföras. MCP är den standard som Claude och andra AI-program använder för att ansluta till andra system.
+Låter en AI läsa ett företags bokföring i Reknir, svara på frågor och lägga förslag på hur något ska bokföras. MCP är en öppen standard som AI-program använder för att ansluta till andra system. Servern är inte gjord för ett visst program: den fungerar med Claude, Codex, Gemini CLI och andra som kan skicka en nyckel.
 
 **AI:n kan aldrig bokföra själv.** Den lägger förslag, och en person godkänner, ändrar eller avslår dem under **Förslag** i Reknir. Först då bokförs något. Den kan inte ändra eller ta bort något som redan är bokfört.
 
@@ -39,14 +39,14 @@ Guiderna finns också som färdiga prompter i program som stödjer det.
 
 ## Innan du ansluter
 
-- **Det AI:n läser skickas till företaget bakom AI:n**, till exempel Anthropic. Det gäller även kvitton och kundnamn. En enskild firmas organisationsnummer är ett personnummer och lämnas därför utanför företagets förutsättningar, men det kan stå på fakturor och i filnamn.
+- **Det AI:n läser skickas till företaget bakom AI:n**, till exempel Anthropic, OpenAI eller Google. Det gäller även kvitton och kundnamn. En enskild firmas organisationsnummer är ett personnummer och lämnas därför utanför företagets förutsättningar, men det kan stå på fakturor och i filnamn.
 - Nyckeln ger bara tillgång till de företag du väljer. Ha en nyckel per AI, så att du kan spärra den för sig.
 
 ### Skapa en nyckel
 
 1. Öppna **Användare** i Reknir och välj **Skapa bot-konto**.
 2. Välj behörighet och vilka företag nyckeln gäller. Den gäller även om nyckeln används på annat sätt än genom MCP-servern:
-   - **Läsa och föreslå:** kan läsa och lägga förslag, men aldrig bokföra. Välj den här för Claude.
+   - **Läsa och föreslå:** kan läsa och lägga förslag, men aldrig bokföra. Välj den här för en AI.
    - **Läsa:** kan bara läsa. AI:n visar då sina förslag i chatten.
    - **Full behörighet:** är till för egna program som ska kunna bokföra direkt. En AI behöver den inte.
 3. Kopiera nyckeln. Den börjar med `rknr_` och visas bara en gång.
@@ -62,27 +62,51 @@ Servern startar tillsammans med resten av Reknir (`docker compose up -d`):
 | Produktion | `APP_URL` följt av `/mcp`, till exempel `https://reknir.example.com/mcp` |
 | Utveckling | `http://localhost:8090/mcp` (porten ställs in med `MCP_PORT`) |
 
+| Program | Ansluter med nyckel | Läge |
+|---|---|---|
+| Claude på webben | Ja | Inte provat |
+| Claude i mobilen | Inte bekräftat av Anthropic | Inte provat |
+| Claude Code | Ja | Anslutningen är provad |
+| Codex från OpenAI (datorn, terminalen och kodredigeraren) | Ja | Provat i terminalen: verktygen och instruktionerna når AI:n |
+| Gemini CLI | Ja | Provat: verktygen och instruktionerna når AI:n |
+| Mistral, Copilot Studio | Ja, enligt deras dokumentation | Inte provat |
+| ChatGPT på webben | Nej | Kräver inloggning med OAuth, som Reknir inte har än |
+| Gemini-appen | Nej | Kräver OAuth, och tillåter egna anslutningar bara i USA |
+
+Program på webben och i mobilen måste kunna nå Reknir från internet med HTTPS, till exempel genom Cloudflare-tunneln i [docs/CLOUDFLARE.md](../docs/CLOUDFLARE.md). Program på din egen dator behöver bara nå Reknir på ditt nätverk.
+
+### Claude på webben och i mobilen
+
+1. Öppna **Inställningar → Anslutningar** (Connectors) på claude.ai och lägg till en egen anslutning.
+2. Ange adressen som slutar på `/mcp`.
+3. Lägg till huvudet `Authorization` med värdet `Bearer rknr_...`.
+
 ### Claude Code
 
 ```bash
 claude mcp add --transport http reknir https://reknir.example.com/mcp --header "Authorization: Bearer rknr_..."
 ```
 
-### Claude på webben och i mobilen
+### Codex
 
-Claude måste kunna nå Reknir från internet med HTTPS, till exempel genom Cloudflare-tunneln i [docs/CLOUDFLARE.md](../docs/CLOUDFLARE.md).
+```bash
+export REKNIR_API_KEY="rknr_..."
+codex mcp add reknir --url https://reknir.example.com/mcp --bearer-token-env-var REKNIR_API_KEY
+```
 
-1. Öppna **Inställningar → Anslutningar** (Connectors) på claude.ai och lägg till en egen anslutning.
-2. Ange adressen som slutar på `/mcp`.
-3. Lägg till huvudet `Authorization` med värdet `Bearer rknr_...`.
+Codex sparar bara namnet på variabeln, inte nyckeln. Variabeln måste därför finnas varje gång Codex startar. Terminalen, datorprogrammet och tillägget i kodredigeraren delar samma inställning (`~/.codex/config.toml`).
 
-Det är inte provat än om anslutningen med nyckel också fungerar i mobilappen.
+### Gemini CLI
 
-### Kvitton
+```bash
+gemini mcp add --transport http --header "Authorization: Bearer rknr_..." --scope user reknir https://reknir.example.com/mcp
+```
 
-En fil som du lägger i chatten kommer inte till Reknir av sig själv. Be Claude om en uppladdningslänk och öppna den, till exempel i mobilen, där du kan fota kvittot. Claude Code kan skicka filen själv med samma länk. Du kan också lägga till filen på förslagets sida innan du godkänner.
+Kör Gemini i en mapp som du har markerat som betrodd. Annars är anslutningen avstängd. Med `gemini -p` kan Gemini inte fråga om lov, och då får AI:n inte se Reknirs verktyg om du inte har tillåtit dem i förväg.
 
-### Ett program på samma dator
+### Andra program
+
+Ange adressen som slutar på `/mcp`, välj **Streamable HTTP** om programmet frågar, och lägg till huvudet `Authorization: Bearer rknr_...`. Vissa program har ett fält för en nyckel eller token och skriver `Bearer` själva.
 
 Program som startar servern själva, till exempel Claude Desktop, använder stdio. Installera med `pip install ./mcp-server` (Python 3.11 eller senare) och ange:
 
@@ -102,6 +126,10 @@ Program som startar servern själva, till exempel Claude Desktop, använder stdi
 
 Öppnar du Reknir på en annan adress än den i `REKNIR_API_URL`, ange den i `APP_URL`. Den används i länkarna till förslag och uppladdning.
 
+### Kvitton
+
+En fil som du lägger i chatten kommer inte till Reknir av sig själv. Be AI:n om en uppladdningslänk och öppna den, till exempel i mobilen, där du kan fota kvittot. Ett program som får köra kommandon på din dator, som Claude Code, Codex och Gemini CLI, kan skicka filen själv med samma länk. Du kan också lägga till filen på förslagets sida innan du godkänner.
+
 ## Prova
 
 - "Vad gäller för mitt företag när jag bokför?"
@@ -118,7 +146,7 @@ Program som startar servern själva, till exempel Claude Desktop, använder stdi
 |---|---|
 | 401 | Nyckeln saknas, är felskriven eller spärrad |
 | 421 `Invalid Host header` | Adressen är inte den i `APP_URL`. Lägg till den i `MCP_ALLOWED_HOSTS`, till exempel `192.168.1.100,reknir.local` |
-| 403 `Invalid Origin header` | En annan webbplats försöker nå servern |
+| 403 `Invalid Origin header` | En webbplats som inte är tillåten försöker nå servern. Är det din AI-tjänst, lägg till dess adress i `MCP_ALLOWED_ORIGINS` |
 | 503 | Reknirs backend svarar inte |
 
 ## För utvecklare

@@ -99,7 +99,7 @@ export default function Proposals() {
         <div>
           <h1 className="text-3xl font-bold">Förslag</h1>
           <p className="text-gray-600 mt-1">
-            Här hamnar det som en AI, till exempel Claude, föreslår. Inget bokförs förrän du godkänner det.
+            Här hamnar det som en AI föreslår. Inget bokförs förrän du godkänner det.
           </p>
         </div>
         <label className={`btn btn-primary inline-flex items-center ${uploading ? 'opacity-50' : 'cursor-pointer'}`}>
@@ -208,7 +208,7 @@ export default function Proposals() {
       {documents.length > 0 && (
         <div className="card">
           <h2 className="text-xl font-bold">Underlag som väntar på bokföring</h2>
-          <p className="text-sm text-gray-600 mt-1 mb-4">Be Claude bokföra dem, eller bokför själv.</p>
+          <p className="text-sm text-gray-600 mt-1 mb-4">Be din AI bokföra dem, eller bokför själv.</p>
           <div className="space-y-2">
             {visibleDocuments.map((file) => (
               <div key={file.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">

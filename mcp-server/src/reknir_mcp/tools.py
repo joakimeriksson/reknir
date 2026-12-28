@@ -41,7 +41,7 @@ ENTITY_NAMES = {"supplier_invoice": "supplier_invoice_id", "invoice": "customer_
 
 
 def tool(title: str, hints: ToolAnnotations) -> Callable:
-    """Mark a method as a tool, with the title people see in Claude and what it may do."""
+    """Mark a method as a tool, with the title people see and what it may do."""
 
     def mark(method: Callable) -> Callable:
         method.tool_title, method.tool_hints = title, hints
