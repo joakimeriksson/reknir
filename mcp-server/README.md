@@ -64,7 +64,7 @@ Servern startar tillsammans med resten av Reknir (`docker compose up -d`):
 
 | Program | Ansluter med nyckel | Läge |
 |---|---|---|
-| Claude på webben | Ja | Inte provat |
+| Claude på webben | Ja | Provat med riktiga samtal |
 | Claude i mobilen | Inte bekräftat av Anthropic | Inte provat |
 | Claude Code | Ja | Anslutningen är provad |
 | Codex från OpenAI (datorn, terminalen och kodredigeraren) | Ja | Provat i terminalen: verktygen och instruktionerna når AI:n |
@@ -77,9 +77,15 @@ Program på webben och i mobilen måste kunna nå Reknir från internet med HTTP
 
 ### Claude på webben och i mobilen
 
-1. Öppna **Inställningar → Anslutningar** (Connectors) på claude.ai och lägg till en egen anslutning.
-2. Ange adressen som slutar på `/mcp`.
-3. Lägg till huvudet `Authorization` med värdet `Bearer rknr_...`.
+Lägg till Reknir i webbläsaren. Enligt Anthropic ansluter Claude på samma sätt från datorn och mobilen, men det är inte provat i mobilen än.
+
+1. Öppna <https://claude.ai/customize/connectors>, klicka på **Add** och sedan **Add custom connector**.
+2. Ange adressen som slutar på `/mcp` och klicka på **Continue**.
+3. Välj **API key** under **Sign-in method**. Klistra in nyckeln utan ordet Bearer och välj **Authorization: Bearer** under **Send as**.
+4. Klicka på **Add**, och på **Connect** om den knappen visas.
+5. Slå på Reknir i chatten under **+** och **Connectors**.
+
+Servern måste svara på den vanliga HTTPS-porten, 443.
 
 ### Claude Code
 
