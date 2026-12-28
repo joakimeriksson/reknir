@@ -733,6 +733,10 @@ export enum AttachmentRole {
   RECEIPT = 'receipt',
   SUPPORTING = 'supporting',
   CONTRACT = 'contract',
+  ANNUAL_REPORT = 'annual_report',
+  TAX_RETURN = 'tax_return',
+  YEAR_END_STATEMENT = 'year_end_statement',
+  MEETING_MINUTES = 'meeting_minutes',
 }
 
 export enum EntityType {
@@ -740,6 +744,7 @@ export enum EntityType {
   INVOICE = 'invoice',
   EXPENSE = 'expense',
   VERIFICATION = 'verification',
+  FISCAL_YEAR = 'fiscal_year',
 }
 
 export interface AttachmentLinkItem {

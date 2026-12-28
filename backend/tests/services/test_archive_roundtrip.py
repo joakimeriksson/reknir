@@ -258,6 +258,12 @@ def seeded(db_session, test_company_with_fiscal_year, test_customer, test_suppli
                 entity_id=invoice.id,
                 role=AttachmentRole.ARCHIVED_PDF,
             ),
+            AttachmentLink(
+                attachment_id=att.id,
+                entity_type=EntityType.FISCAL_YEAR,
+                entity_id=ver.fiscal_year_id,
+                role=AttachmentRole.ANNUAL_REPORT,
+            ),
         ]
     )
     unlinked = b"unlinked"
@@ -491,7 +497,11 @@ def test_export_verify_import_roundtrip(db_session, seeded, tmp_path, test_user)
     assert {link.entity_type for link in target.query(AttachmentLink).all()} == {
         EntityType.VERIFICATION,
         EntityType.INVOICE,
+        EntityType.FISCAL_YEAR,
     }
+    year_link = target.query(AttachmentLink).filter(AttachmentLink.entity_type == EntityType.FISCAL_YEAR).one()
+    assert year_link.entity_id == target.query(FiscalYear).one().id
+    assert year_link.role == AttachmentRole.ANNUAL_REPORT
     assert target.query(FiscalYear).one().id == target.query(Account).first().fiscal_year_id
 
     # Export the imported database again: must equal the first archive

@@ -13,6 +13,7 @@ import ReviewStep from '@/components/year-end/ReviewStep'
 import CompleteStep from '@/components/year-end/CompleteStep'
 import ClosedView from '@/components/year-end/ClosedView'
 import Chip from '@/components/year-end/Chip'
+import FiscalYearDocuments from '@/components/year-end/FiscalYearDocuments'
 import { basisLabel, vatLabel } from '@/components/year-end/helpers'
 import type { ClosingOverview } from '@/types'
 import { getErrorMessage } from '@/utils/errors'
@@ -118,6 +119,8 @@ export default function YearEndClosing() {
           {view === 5 && <CompleteStep overview={overview} onBack={() => go(4)} onCompleted={afterClose} />}
         </>
       )}
+
+      {!inGuide && <FiscalYearDocuments key={selectedFiscalYear.id} fiscalYear={selectedFiscalYear} />}
     </div>
   )
 }

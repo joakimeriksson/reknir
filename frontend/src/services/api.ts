@@ -220,6 +220,14 @@ export const fiscalYearApi = {
   create: (data: Omit<FiscalYear, 'id' | 'is_current'>) => api.post<FiscalYear>('/fiscal-years/', data),
   update: (id: number, data: Partial<FiscalYear>) => api.patch<FiscalYear>(`/fiscal-years/${id}`, data),
   delete: (id: number) => api.delete(`/fiscal-years/${id}`),
+  documents: (id: number) => api.get<EntityAttachment[]>(`/fiscal-years/${id}/documents`),
+  addDocument: (id: number, kind: string, file: File) => {
+    const formData = new FormData()
+    formData.append('kind', kind)
+    formData.append('file', file)
+    return api.post<EntityAttachment>(`/fiscal-years/${id}/documents`, formData)
+  },
+  removeDocument: (id: number, attachmentId: number) => api.delete(`/fiscal-years/${id}/documents/${attachmentId}`),
   assignVerifications: (id: number) => api.post<{ message: string; verifications_assigned: number }>(`/fiscal-years/${id}/assign-verifications`),
   copyChartOfAccounts: (fiscalYearId: number, sourceFiscalYearId?: number) =>
     api.post<{

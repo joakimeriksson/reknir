@@ -149,6 +149,11 @@ entries are described in `docs/CLAUDE.md`, section 15. What it enforces:
   adjustments, reconciliations, checklist and events, and the fixed asset
   register are part of the portable archive.
 
+- The signed årsredovisning, the filed tax return, year-end statements and
+  minutes can be saved on the fiscal year, also after it is closed. Only an
+  admin can take one off a closed year. Both are logged, and the documents are
+  part of the portable archive.
+
 ## Still by convention, not enforced
 
 - 7-year retention of attachments (deletion is possible for unlinked files).

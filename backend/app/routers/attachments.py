@@ -30,7 +30,12 @@ def check_attachment_has_closed_fiscal_year_links(db: Session, attachment_id: in
     links = db.query(AttachmentLink).filter(AttachmentLink.attachment_id == attachment_id).all()
 
     for link in links:
-        if link.entity_type == EntityType.VERIFICATION:
+        if link.entity_type == EntityType.FISCAL_YEAR:
+            fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == link.entity_id).first()
+            if fiscal_year and fiscal_year.is_closed:
+                return True
+
+        elif link.entity_type == EntityType.VERIFICATION:
             verification = db.query(Verification).filter(Verification.id == link.entity_id).first()
             if verification:
                 fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == verification.fiscal_year_id).first()

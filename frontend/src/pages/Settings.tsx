@@ -487,7 +487,7 @@ export default function SettingsPage() {
       await loadData()
     } catch (error: any) {
       console.error('Failed to delete fiscal year:', error)
-      showToast('Kunde inte radera räkenskapsår', 'error')
+      showToast(getErrorMessage(error, 'Kunde inte radera räkenskapsår'), 'error')
     } finally {
       setLoading(false)
     }
