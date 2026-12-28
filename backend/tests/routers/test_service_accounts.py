@@ -76,6 +76,27 @@ def test_deactivated_and_rotated_keys_stop_at_once(client, test_company, make_ke
     assert _customers(client, test_company, _bearer(new_key)) == 401
 
 
+@pytest.mark.parametrize("lost", ["is_active", "is_admin"])
+def test_a_key_stops_with_the_administrator_who_made_it(client, test_company, make_key, admin_user, db_session, lost):
+    _, headers = make_key(test_company)
+    exchanged = client.post("/api/auth/token/api-key", json={"api_key": headers["Authorization"].split()[1]}).json()
+    both = (headers, _bearer(exchanged["access_token"]))
+    assert [_customers(client, test_company, h) for h in both] == [200, 200]
+    setattr(admin_user, lost, False)
+    db_session.commit()
+    assert [_customers(client, test_company, h) for h in both] == [401, 401]
+    setattr(admin_user, lost, True)
+    db_session.commit()
+    assert [_customers(client, test_company, h) for h in both] == [200, 200]
+
+
+def test_a_key_without_an_owner_still_works(client, test_company, make_key, db_session):
+    account_id, headers = make_key(test_company)
+    db_session.get(User, account_id).owner_id = None
+    db_session.commit()
+    assert _customers(client, test_company, headers) == 200
+
+
 def test_key_is_not_stored_in_plain_text(db_session, make_key):
     account_id, headers = make_key()
     key = headers["Authorization"].removeprefix("Bearer ")

@@ -307,6 +307,8 @@ An administrator creates it under **Användare** and picks its companies and its
 - The level is checked in `get_current_user` and so applies to every endpoint. A key below `full` can only read.
 - No key, whatever its level, can delete a company or use invitations, since their links create users.
 - Changing the level, rotating the key and deactivating the account take effect at once.
+- The account works only as long as the person who made it is an active administrator. When someone leaves, their
+  service accounts stop with them, and another administrator makes new ones.
 - An AI program that signs in (below) gets a service account too, with the same rules but no key.
 - Keys are stored as SHA-256. Keys made before version 038 of the database are stored with bcrypt and have to be
   exchanged once at `POST /api/auth/token/api-key`; after that they work directly too. Those accounts keep `full`.
@@ -337,7 +339,8 @@ as both the authorization server and the resource (`services/oauth_service.py`, 
   lost. If it is used after that, someone has copied it and the connection is closed. It is not replaced for programs
   with a secret, which have to prove who they are, nor for Google, which
   [requires it to stay the same](https://developers.google.com/connected-apps/mcp/oauth).
-- Deactivating the account under **Användare**, or the person who allowed it, stops the program at once.
+- Deactivating the account under **Användare**, or the person who allowed it, stops the program at once. So does
+  taking the administrator role from that person.
 - Codes, secrets and tokens are stored as SHA-256.
 
 ---

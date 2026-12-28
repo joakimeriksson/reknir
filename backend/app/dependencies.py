@@ -90,6 +90,9 @@ async def get_current_user(
         raise credentials_exception
 
     if user.is_service_account:
+        # No owner: restored from an archive that did not have that person
+        if user.owner and not user.owner.may_have_programs:
+            raise credentials_exception
         _check_access_level(request, user)
         note_api_key_use(db, user)
 

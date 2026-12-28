@@ -47,6 +47,11 @@ class User(Base):
     def company_ids(self) -> list[int]:
         return sorted(access.company_id for access in self.company_access)
 
+    @property
+    def may_have_programs(self) -> bool:
+        """Whether the service accounts this person has made still work. Only an active administrator can make them."""
+        return self.is_active and self.is_admin
+
     def __repr__(self):
         return f"<User {self.email} (admin={self.is_admin}, service_account={self.is_service_account})>"
 

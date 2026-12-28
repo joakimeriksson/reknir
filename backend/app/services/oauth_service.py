@@ -345,8 +345,8 @@ def refresh(db: Session, client: OAuthClient, refresh_token: str) -> dict:
 
 
 def _is_open(grant: OAuthGrant) -> bool:
-    """Both the account and the person who let the program in have to be active."""
-    return bool(grant.account and grant.account.is_active and grant.owner.is_active)
+    """The account has to be active, and the person who let the program in still an administrator."""
+    return bool(grant.account and grant.account.is_active and grant.owner.may_have_programs)
 
 
 def _new_token(db: Session, grant: OAuthGrant, kind: str) -> str:

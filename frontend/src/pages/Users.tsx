@@ -205,7 +205,8 @@ export default function Users() {
 
   const handleToggleActive = async (user: User) => {
     const verb = user.is_active ? 'inaktivera' : 'aktivera'
-    if (!confirm(`Vill du ${verb} ${user.full_name}?`)) return
+    const programs = user.is_active && user.is_admin ? ' Bot-konton som personen har skapat slutar också att fungera.' : ''
+    if (!confirm(`Vill du ${verb} ${user.full_name}?${programs}`)) return
     try {
       await authService.adminUpdateUser(user.id, { is_active: !user.is_active })
       loadUsers()

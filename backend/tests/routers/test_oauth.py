@@ -215,10 +215,11 @@ def test_stopping_the_account_stops_the_program(client, program, test_company, d
     assert reads(app.connect(test_company.id)) == 200 and reads(tokens) == 401
 
 
-def test_the_program_stops_with_the_person_who_let_it_in(program, test_company, admin_user, db_session, reads):
+@pytest.mark.parametrize("lost", ["is_active", "is_admin"])
+def test_the_program_stops_with_the_person_who_let_it_in(program, test_company, admin_user, db_session, reads, lost):
     app = program()
     code, tokens = app.code(test_company.id), app.connect(test_company.id)
-    admin_user.is_active = False
+    setattr(admin_user, lost, False)
     db_session.commit()
     assert reads(tokens) == 401 and _error(app.refresh(tokens["refresh_token"])) == "invalid_grant"
     assert _error(app.exchange(code)) == "invalid_grant"
