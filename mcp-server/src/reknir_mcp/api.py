@@ -15,6 +15,8 @@ import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
 KEY_PREFIX = "rknr_"
+# Rows read from Reknir when the filtering is done here
+MAX_ROWS = 1000
 VERIFICATION_NUMBER = re.compile(r"^\s*([A-Za-zÅÄÖåäö]+)\s*-?\s*(\d+)\s*$")
 
 
@@ -36,14 +38,21 @@ def _reason(response: httpx2.Response) -> str:
 class Reknir:
     """The connection to one Reknir installation, shared by all requests."""
 
-    def __init__(self, base_url: str, transport: httpx2.AsyncBaseTransport | None = None):
+    def __init__(self, base_url: str, web_url: str | None = None, transport: httpx2.AsyncBaseTransport | None = None):
+        """``web_url`` is the address people open Reknir at. Links to proposals and uploads need it."""
         self.base_url = base_url.rstrip("/")
+        self.web_url = (web_url or "").rstrip("/") or None
         self._http = httpx2.AsyncClient(base_url=self.base_url, timeout=30, transport=transport)
 
-    async def request(self, key: str, path: str, params: dict[str, Any] | None = None) -> httpx2.Response:
+    async def request(
+        self, key: str, path: str, params: dict[str, Any] | None = None, body: dict | None = None
+    ) -> httpx2.Response:
+        """GET, or POST when there is a body."""
         params = {k: v.isoformat() if isinstance(v, date) else v for k, v in (params or {}).items() if v is not None}
+        method = "GET" if body is None else "POST"
+        headers = {"Authorization": f"Bearer {key}"}
         try:
-            return await self._http.get(path, params=params, headers={"Authorization": f"Bearer {key}"})
+            return await self._http.request(method, path, params=params, json=body, headers=headers)
         except httpx2.HTTPError as exc:
             raise Unreachable("Reknir svarar inte just nu. Försök igen om en stund.") from exc
 
@@ -61,8 +70,8 @@ class Session:
         self._reknir = reknir
         self._key = key
 
-    async def response(self, path: str, **params: Any) -> httpx2.Response:
-        response = await self._reknir.request(self._key, path, params)
+    async def response(self, path: str, body: dict | None = None, **params: Any) -> httpx2.Response:
+        response = await self._reknir.request(self._key, path, params, body)
         if response.status_code < 400:
             return response
         reason = _reason(response)
@@ -73,7 +82,7 @@ class Session:
         if response.status_code == 404:
             raise ToolError(f"Finns inte i Reknir. {reason}".strip())
         if response.status_code < 500:
-            raise ToolError(f"Reknir godtog inte frågan. {reason}".strip())
+            raise ToolError(f"Det gick inte. {reason}".strip())
         raise ToolError("Något gick fel i Reknir. Försök igen. Kommer felet tillbaka: be användaren titta i Reknir.")
 
     async def get(self, path: str, **params: Any) -> Any:
@@ -120,6 +129,22 @@ class Session:
     async def accounts(self, company: dict, year: dict) -> list[dict]:
         return await self.get(
             "/api/accounts/", company_id=company["id"], fiscal_year_id=year["id"], active_only="false"
+        )
+
+    async def verification(self, company: dict, year: dict, number: str) -> tuple[str, int]:
+        """The number as Reknir writes it, such as A12, and the id."""
+        parsed = VERIFICATION_NUMBER.match(number)
+        if parsed is None:
+            raise ToolError("Skriv numret med serie, till exempel A12.")
+        wanted = parsed[1].upper() + str(int(parsed[2]))
+        found = await self.get(
+            "/api/verifications/", company_id=company["id"], fiscal_year_id=year["id"], search=wanted, limit=MAX_ROWS
+        )
+        for v in found:
+            if f"{v['series'].upper()}{v['verification_number']}" == wanted:
+                return wanted, v["id"]
+        raise ToolError(
+            f"{wanted} finns inte i {year['label']}. Numren börjar om varje år, så pröva ett annat fiscal_year."
         )
 
     async def verification_numbers(self, ids: set[int | None]) -> dict[int, str]:

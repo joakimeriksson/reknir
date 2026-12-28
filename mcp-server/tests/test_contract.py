@@ -234,6 +234,7 @@ def world():
         "ab_key": books.key(ab),
         "firm_key": books.key(firm),
         "both_key": books.key(ab, firm),
+        "claude": books.key(ab, firm, level="propose"),
     }
 
 
@@ -279,7 +280,7 @@ def test_connects_the_old_and_the_new_way(world, mode):
         return client.instructions, (await client.list_tools()).tools
 
     instructions, tools = ask(world["ab_key"], look, mode)
-    assert "get_company_context" in instructions and len(tools) == 14
+    assert "get_company_context" in instructions and len(tools) == 24
 
 
 def test_as_a_program_on_the_same_computer(world):
@@ -428,11 +429,12 @@ def test_invoices(world, ab):
     assert ab("search_invoices", kind="supplier", status="unpaid")["total"] == 1
 
 
-def test_contacts(ab):
+def test_contacts(world, ab):
     assert ab("search_contacts", kind="customer")["contacts"][0]["name"] == "Musikskolan"
     for query in ("strängar", "555-1234", "5551234"):
         assert ab("search_contacts", kind="supplier", query=query)["contacts"][0]["bankgiro"] == "555-1234"
     assert ab("search_contacts", kind="supplier", query="Okänd")["total"] == 0
+    assert ab("search_contacts", kind="customer")["contacts"][0]["customer_id"] == world["sold"]["customer_id"]
 
 
 def test_expenses(ab):
@@ -491,3 +493,225 @@ def test_documents(world, ab, refused):
     assert len(photo.data) < 200_000
     assert "Sidan 2 finns inte" in refused("get_document", document_id=receipt["document_id"], page_number=2)
     assert "Finns inte" in refused("get_document", document_id=99999)
+
+
+# --- proposals -------------------------------------------------------------------------------------------------------
+# Last, since the approved ones change the books that the tests above look at.
+
+REASON = "Köpt till verksamheten. Samma konto som förra gången."
+
+
+@pytest.fixture
+def claude(world):
+    """Call a tool as an AI that may propose. ``refused`` gives the reason when Reknir says no."""
+
+    def call(tool, company="ab", refused=False, **arguments):
+        if tool not in ("get_proposal", "withdraw_proposal"):
+            arguments["company_id"] = world[company]["id"]
+        if tool.startswith("propose_"):
+            arguments.setdefault("reason", REASON)
+        found = result(world["claude"], tool, **arguments)
+        assert found.is_error is refused, found.content[0].text
+        return found.content[0].text if refused else json.loads(found.content[0].text)
+
+    return call
+
+
+@pytest.fixture
+def approve(world):
+    """What the person does in Reknir."""
+
+    def click(proposal_id: int) -> dict:
+        path = f"/api/proposals/{proposal_id}"
+        seen = world["books"].http.get(path).json()["preview"]
+        assert seen["problem"] is None
+        return world["books"].post(f"{path}/approve", {"fingerprint": seen["fingerprint"]})
+
+    return click
+
+
+def booked(step) -> list[tuple[str, float]]:
+    """Account and amount per line, credit as negative."""
+    return [(row["account"][:4], row.get("debit") or -row["credit"]) for row in step["lines"]]
+
+
+def test_a_receipt_from_the_chat_to_the_books(claude, approve):
+    link = claude("create_upload_link")
+    url = link["command"].split()[-1]
+    assert link["command"].startswith("curl -F ") and link["page"].endswith("/upload/" + url.rpartition("/")[2])
+    files = {"file": ("kvitto-tåget.pdf", receipt_pdf("Tåget 106 kr"), "application/pdf")}
+    document = httpx2.post(url, files=files).json()["attachment_id"]
+    assert document in [d["document_id"] for d in claude("list_documents", unused=True)["documents"]]
+
+    purchase = {
+        "transaction_date": day(),
+        "description": "Tåget, resa till kund",
+        "lines": [
+            {"account_number": 5800, "debit": 100},
+            {"account_number": 2640, "debit": 6},
+            {"account_number": 1930, "credit": 106},
+        ],
+        "document_ids": [document],
+    }
+    proposal = claude("propose_verification", **purchase)
+    expected = [("5800", 100.0), ("2640", 6.0), ("1930", -106.0)]
+    assert booked(proposal["steps"][0]) == expected and proposal["status"] == "pending"
+    assert proposal["documents"] == [{"document_id": document, "file": "kvitto-tåget.pdf"}]
+    assert proposal["link"].endswith(f"/proposals/{proposal['proposal_id']}") and proposal["warnings"] == []
+    assert "Inget är bokfört" in proposal["next_step"] and "Underlag saknas" not in proposal["next_step"]
+
+    again = claude("propose_verification", **purchase)
+    assert again["already_proposed"] is True and again["proposal_id"] == proposal["proposal_id"]
+    assert claude("search_verifications", query="Tåget")["verifications"] == []
+    listed = next(d for d in claude("list_documents")["documents"] if d["document_id"] == document)
+    assert listed["waits_in_proposal"] == proposal["proposal_id"]
+    assert document not in [d["document_id"] for d in claude("list_documents", unused=True)["documents"]]
+    assert proposal["proposal_id"] in [p["proposal_id"] for p in claude("list_proposals")["proposals"]]
+
+    approve(proposal["proposal_id"])
+    done = claude("get_proposal", proposal_id=proposal["proposal_id"])
+    assert done["status"] == "approved" and done["decided_by"] == "Test Person"
+    verification = claude("get_verification", number=done["steps"][0]["verification"])
+    assert booked(verification) == expected and verification["documents"][0]["document_id"] == document
+
+
+def test_propose_supplier_invoice(claude, approve):
+    invoice = {
+        "supplier_invoice_number": "F-77",
+        "invoice_date": day(-1),
+        "due_date": day(),
+        "new_supplier": {"name": "Notställ i Norden AB", "bankgiro_number": "987-6543"},
+        "lines": [
+            {"description": "Notställ", "quantity": 2, "unit_price": 200, "vat_rate": 25, "account_number": 5410}
+        ],
+        "total_amount": 500,
+        "payment": {"payment_date": day()},
+    }
+    wrong = claude("propose_supplier_invoice", refused=True, **{**invoice, "total_amount": 400})
+    assert "Raderna blir 500" in wrong and "400" in wrong
+    proposal = claude("propose_supplier_invoice", **invoice)
+    assert [s["step"] for s in proposal["steps"]] == [
+        "Ny leverantör",
+        "Leverantörsfaktura",
+        "Verifikation",
+        "Betalning",
+        "Verifikation",
+    ]
+    assert booked(proposal["steps"][2]) == [("5410", 400.0), ("2640", 100.0), ("2440", -500.0)]
+    assert booked(proposal["steps"][4]) == [("2440", 500.0), ("1930", -500.0)]
+    assert any("987-6543" in w for w in proposal["warnings"]) and "Underlag saknas" in proposal["next_step"]
+
+    approve(proposal["proposal_id"])
+    supplier = claude("search_contacts", kind="supplier", query="987-6543")["contacts"][0]
+    paid = claude("search_invoices", kind="supplier", query="F-77")["invoices"][0]
+    assert paid["supplier"] == supplier["name"] and paid["status"] == "paid"
+    assert f"id {supplier['supplier_id']}" in claude(
+        "propose_supplier_invoice", refused=True, **{**invoice, "supplier_invoice_number": "F-78"}
+    )
+    del invoice["new_supplier"]
+    twice = claude("propose_supplier_invoice", refused=True, supplier_id=supplier["supplier_id"], **invoice)
+    assert "F-77" in twice
+
+
+def test_propose_a_purchase_from_the_eu(claude):
+    proposal = claude(
+        "propose_supplier_invoice",
+        new_supplier={"name": "Musikhaus GmbH", "country": "Tyskland"},
+        supplier_invoice_number="DE-1",
+        invoice_date=day(),
+        due_date=day(),
+        vat_type="eu_goods",
+        lines=[{"description": "Saxofonrör", "unit_price": 1000, "vat_rate": 25}],
+        total_amount=1000,
+    )
+    assert booked(proposal["steps"][2]) == [("4515", 1000.0), ("2645", 250.0), ("2614", -250.0), ("2440", -1000.0)]
+    assert [box[:7] for box in proposal["vat_declaration"]] == ["Ruta 20", "Ruta 30", "Ruta 48"]
+    assert "propose_reversal" not in claude("withdraw_proposal", proposal_id=proposal["proposal_id"], note="Fel pris")
+    assert claude("get_proposal", proposal_id=proposal["proposal_id"])["decision_note"] == "Fel pris"
+    assert "redan tillbakadraget" in claude(
+        "withdraw_proposal", refused=True, proposal_id=proposal["proposal_id"], note="Igen"
+    )
+
+
+def test_propose_customer_invoice(claude, approve):
+    invoice = {
+        "company": "firm",
+        "new_customer": {"name": "Kören", "email": "koren@example.com"},
+        "invoice_date": day(),
+        "due_date": (TODAY + timedelta(days=30)).isoformat(),
+        "message": "Undantaget från moms.",
+    }
+    line = {"description": "Spelning", "quantity": 1, "unit_price": 3000, "vat_rate": 0}
+    assert "3004" in claude("propose_customer_invoice", refused=True, lines=[line], **invoice)
+    proposal = claude("propose_customer_invoice", lines=[{**line, "account_number": 3004}], **invoice)
+    assert [s["step"] for s in proposal["steps"]] == ["Ny kund", "Kundfaktura"]
+    assert "kontantmetoden" in " ".join(proposal["notes"])
+    approve(proposal["proposal_id"])
+
+    unpaid = claude("search_invoices", "firm", kind="customer", status="unpaid")["invoices"][0]
+    payment = claude(
+        "propose_payment", "firm", kind="customer", invoice_id=unpaid["invoice_id"], payment_date=day(), amount=1000
+    )
+    assert booked(payment["steps"][-1]) == [("1930", 1000.0), ("3004", -1000.0)]
+    assert "2 000" in " ".join(payment["notes"]).replace("\xa0", " ")
+    approve(payment["proposal_id"])
+    assert claude("search_invoices", "firm", kind="customer")["invoices"][0]["left_to_pay"] == 2000.0
+
+
+def test_propose_payment(world, claude):
+    payment = {"kind": "customer", "invoice_id": world["sold"]["id"], "payment_date": day()}
+    assert "återstår bara" in claude("propose_payment", refused=True, amount=5000, **payment)
+    proposal = claude("propose_payment", **payment)
+    assert booked(proposal["steps"][-1]) == [("1930", 1000.0), ("1510", -1000.0)]
+    assert "gäller redan samma faktura" in claude("propose_payment", refused=True, amount=10, **payment)
+
+    books = world["books"]
+    books.post(f"/api/proposals/{proposal['proposal_id']}/reject", {"note": "Pengarna har inte kommit än"})
+    rejected = claude("list_proposals", status="rejected")
+    assert rejected["proposals"][0]["decision_note"] == "Pengarna har inte kommit än" and rejected["total"] == 1
+
+
+def test_propose_expense(claude):
+    proposal = claude(
+        "propose_expense",
+        employee_name="Kim",
+        expense_date=day(),
+        description="Musikbutiken, kablar",
+        amount=125,
+        vat_amount=25,
+        expense_account_number=5410,
+    )
+    assert booked(proposal["steps"][-1]) == [("5410", 100.0), ("2640", 25.0), ("2890", -125.0)]
+
+
+def test_propose_reversal(claude, approve):
+    found = claude("search_verifications", query="Musikbutiken, notställ")["verifications"]
+    wrong = next(v for v in found if v["amount"] == 500.0)
+    proposal = claude(
+        "propose_reversal",
+        number=wrong["number"],
+        replacement={
+            "transaction_date": wrong["date"],
+            "description": "Musikbutiken, noter",
+            "lines": [{"account_number": 4000, "debit": 500}, {"account_number": 1930, "credit": 500}],
+        },
+    )
+    assert booked(proposal["steps"][0]) == [("5410", -400.0), ("2640", -100.0), ("1930", 500.0)]
+    assert booked(proposal["steps"][1]) == [("4000", 500.0), ("1930", -500.0)]
+    approve(proposal["proposal_id"])
+    assert claude("get_verification", number=wrong["number"])["reversed_by"]
+    assert "redan" in claude("propose_reversal", refused=True, number=wrong["number"])
+
+
+def test_what_is_wrong_with_a_proposal_reaches_the_ai(claude, refused):
+    purchase = {"transaction_date": day(), "description": "Musikbutiken", "reason": REASON}
+    rows = [{"account_number": 5410, "debit": 100}, {"account_number": 1930, "credit": 90}]
+    assert "inte i balans" in claude("propose_verification", refused=True, lines=rows, **purchase)
+    rows[1]["credit"] = 100
+    missing = [{"account_number": 5999, "debit": 100}, rows[1]]
+    assert "5999 finns inte" in claude("propose_verification", refused=True, lines=missing, **purchase)
+    both = [{"account_number": 5410, "debit": 100, "credit": 100}, rows[1]]
+    assert "lines.0: Raden på konto 5410" in claude("propose_verification", refused=True, lines=both, **purchase)
+    # a key that only reads
+    assert "får inte ändra" in refused("propose_verification", lines=rows, **purchase)
+    assert "får inte ändra" in refused("create_upload_link")

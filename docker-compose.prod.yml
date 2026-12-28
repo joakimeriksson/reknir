@@ -59,7 +59,7 @@ services:
       - reknir-internal
     # Dockerfile.prod serves built static files via nginx
 
-  # Lets an AI such as Claude read the books, with an API key from Reknir (see
+  # Lets an AI such as Claude read the books and make proposals, with an API key (see
   # mcp-server/README.md). It answers at APP_URL/mcp and refuses other addresses.
   mcp:
     build: ./mcp-server

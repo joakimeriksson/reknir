@@ -66,6 +66,12 @@ Shown on each verification page (**Historik**) and under **Företagsinställning
 Historik**. The log, the period locks, the gap explanations and the
 reversal links are all part of the portable archive, so a restore keeps them.
 
+Proposals from an AI (`/api/proposals`) are not bookkeeping until a person approves
+them. The approval is logged in the name of that person, together with the
+proposal's number and who made it. API keys can never approve, whatever their
+access level. The proposal is kept, with what the AI suggested, what was
+approved and who decided.
+
 ## 6. Reports added
 
 - **Åldersanalys** (`GET /api/reports/aging?kind=customer|supplier&as_of=`):

@@ -74,6 +74,12 @@
   - Standardkontot för 0 % moms är 3106, som är försäljning av varor till andra EU-länder (ruta 35). Momsfri försäljning
     i Sverige hör hemma i ruta 42
   - Momsrapporten har 3106 som momsfri och 3108 som momspliktig EU-försäljning. I BAS är det tvärtom
+- [ ] **Köp från utlandet**
+  - Tjänster och varor från länder utanför EU (ruta 22 och importmoms) bokförs för hand
+  - Varor från EU med kontantmetoden: momsen hör till perioden för leveransen eller fakturan, men bokförs när fakturan
+    betalas. Förslagen varnar för det
+- [ ] **Leverantörsfaktura utan valt konto**
+  - Raden hamnar på 6570, som heter Bankkostnader i BAS. Formuläret kallar det ”Övriga externa tjänster”
 - [ ] **Text om momsundantag på kundfakturor**
   - Ett företag som är momsbefriat ska ange på fakturan att försäljningen är undantagen från momsplikt
   - Tills dess kan texten skrivas i fältet Meddelande
@@ -135,8 +141,9 @@
 - [x] **MCP-server för Claude och andra AI-program**
   - Läser bokföringen med en egen API-nyckel per AI, och känner till bolagsform, moms och bokföringsmetod
   - Guider för kvitto, leverantörsfaktura, kundfaktura, månadsavstämning och momskontroll
-  - [ ] Förslag från AI:n som en person godkänner i Reknir
+  - [x] Förslag från AI:n som en person godkänner i Reknir, även köp från andra EU-länder
   - [ ] Inloggning med OAuth i stället för en nyckel
+  - [ ] Godkänna flera förslag på en gång
 
 - [ ] **OCR för leverantörsfakturor**
   - Automatisk läsning av fakturor

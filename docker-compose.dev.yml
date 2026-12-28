@@ -61,13 +61,13 @@ services:
     restart: unless-stopped
     command: npm run dev -- --host 0.0.0.0
 
-  # Lets an AI such as Claude read the books, with an API key from Reknir (see mcp-server/README.md)
+  # Lets an AI such as Claude read the books and make proposals (see mcp-server/README.md)
   mcp:
     build: ./mcp-server
     container_name: reknir-mcp
     environment:
       REKNIR_API_URL: http://backend:8000
-      APP_URL: http://${APP_HOST:-localhost}
+      APP_URL: http://${APP_HOST:-localhost}:${FRONTEND_PORT:-5173}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
     ports:
       - "${MCP_PORT:-8090}:8080"

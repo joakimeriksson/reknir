@@ -1,8 +1,8 @@
 # Reknirs MCP-server
 
-Låter en AI som Claude läsa ett företags bokföring i Reknir, så att den kan svara på frågor och föreslå hur något ska bokföras. MCP är den standard som Claude och andra AI-program använder för att ansluta till andra system.
+Låter en AI som Claude läsa ett företags bokföring i Reknir, svara på frågor och lägga förslag på hur något ska bokföras. MCP är den standard som Claude och andra AI-program använder för att ansluta till andra system.
 
-**Verktygen kan bara läsa.** De kan inte bokföra, ändra eller ta bort något.
+**AI:n kan aldrig bokföra själv.** Den lägger förslag, och en person godkänner, ändrar eller avslår dem under **Förslag** i Reknir. Först då bokförs något. Den kan inte ändra eller ta bort något som redan är bokfört.
 
 ## Vad AI:n får veta
 
@@ -19,8 +19,23 @@ Först hämtar den företagets förutsättningar: aktiebolag eller enskild firma
 | `search_contacts`, `list_expenses` | Kunder, leverantörer och utlägg |
 | `get_report` | Resultat, balans, saldobalans, resultat per månad, moms och obetalda fakturor |
 | `list_documents`, `get_document` | Uppladdade kvitton och fakturor, som bild och text |
+| `propose_verification` | Föreslår en verifikation, till exempel ett köp med kort |
+| `propose_supplier_invoice` | Föreslår en leverantörsfaktura, med ny leverantör och betalning om det behövs. Klarar köp från andra EU-länder |
+| `propose_customer_invoice` | Föreslår en kundfaktura, med ny kund om det behövs |
+| `propose_payment`, `propose_expense` | Föreslår betalning av en faktura, eller ett utlägg |
+| `propose_reversal` | Föreslår en rättelse av något som är fel bokfört |
+| `create_upload_link` | Länk för att ladda upp ett kvitto utan inloggning. Gäller en fil i 15 minuter |
+| `list_proposals`, `get_proposal`, `withdraw_proposal` | Visar förslagen och varför något blev avslaget, eller drar tillbaka ett eget |
 
 Guiderna finns också som färdiga prompter i program som stödjer det.
+
+## Så går ett förslag till
+
+1. AI:n läser kvittot och företagets regler och lägger ett förslag.
+2. Reknir provkör det utan att spara något. Går det inte att bokföra får AI:n veta varför.
+3. Du får en länk till förslaget. Där ser du kvittot bredvid konteringen, AI:ns motivering och varningar, till exempel om underlag saknas eller om köpet redan verkar vara bokfört.
+4. Klicka på ett steg för att se eller ändra det i samma fönster som när du lägger in det själv.
+5. **Godkänn** bokför allt i förslaget på en gång, med kvittot som underlag. **Avslå** med en orsak, så kan AI:n läsa den och göra om.
 
 ## Innan du ansluter
 
@@ -30,7 +45,10 @@ Guiderna finns också som färdiga prompter i program som stödjer det.
 ### Skapa en nyckel
 
 1. Öppna **Användare** i Reknir och välj **Skapa bot-konto**.
-2. Välj behörigheten **Läsa** och vilka företag nyckeln gäller. Då kan nyckeln inte heller ändra något om den används på annat sätt än genom MCP-servern.
+2. Välj behörighet och vilka företag nyckeln gäller. Den gäller även om nyckeln används på annat sätt än genom MCP-servern:
+   - **Läsa och föreslå:** kan läsa och lägga förslag, men aldrig bokföra. Välj den här för Claude.
+   - **Läsa:** kan bara läsa. AI:n visar då sina förslag i chatten.
+   - **Full behörighet:** är till för egna program som ska kunna bokföra direkt. En AI behöver den inte.
 3. Kopiera nyckeln. Den börjar med `rknr_` och visas bara en gång.
 
 Spärra nyckeln på samma sida. Det gäller direkt.
@@ -60,7 +78,9 @@ Claude måste kunna nå Reknir från internet med HTTPS, till exempel genom Clou
 
 Det är inte provat än om anslutningen med nyckel också fungerar i mobilappen.
 
-En fil som du lägger i chatten kommer inte till Reknir. Ladda upp kvittot i Reknir om det ska sparas som underlag.
+### Kvitton
+
+En fil som du lägger i chatten kommer inte till Reknir av sig själv. Be Claude om en uppladdningslänk och öppna den, till exempel i mobilen, där du kan fota kvittot. Claude Code kan skicka filen själv med samma länk. Du kan också lägga till filen på förslagets sida innan du godkänner.
 
 ### Ett program på samma dator
 
@@ -80,10 +100,15 @@ Program som startar servern själva, till exempel Claude Desktop, använder stdi
 }
 ```
 
+Öppnar du Reknir på en annan adress än den i `REKNIR_API_URL`, ange den i `APP_URL`. Den används i länkarna till förslag och uppladdning.
+
 ## Prova
 
 - "Vad gäller för mitt företag när jag bokför?"
-- "Hur ska jag bokföra kvittot som jag laddade upp i går?"
+- "Bokför kvittot som jag laddade upp i går." Svaret blir ett förslag som du godkänner i Reknir.
+- "Jag har fått den här fakturan. Lägg in den."
+- "Musikskolan har betalat sin faktura i dag."
+- "Verifikation A12 är bokförd på fel konto. Den skulle ha varit kontorsmaterial."
 - "Vilka kundfakturor är förfallna?"
 - "Stäm av november med mig."
 
@@ -103,12 +128,14 @@ Servern är ett eget Python-paket med en egen container, eftersom MCP-paketet kr
 | Fil | Innehåll |
 |---|---|
 | `src/reknir_mcp/server.py` | Instruktioner till AI:n och registrering av verktygen |
-| `src/reknir_mcp/tools.py` | Verktygen |
+| `src/reknir_mcp/tools.py` | Verktygen som läser |
+| `src/reknir_mcp/proposals.py` | Verktygen som lägger förslag |
 | `src/reknir_mcp/guides/` | Guiderna |
 | `src/reknir_mcp/api.py` | Anrop till Reknir och felmeddelanden |
 | `src/reknir_mcp/http.py` | Kontroll av nyckel och adress |
 | `src/reknir_mcp/documents.py` | Kvitton och PDF:er till bild och text |
 | `backend/app/services/ai_context_service.py` | Företagets förutsättningar och regler |
+| `backend/app/services/proposal_service.py` | Provkörning, kontroller och godkännande av förslag |
 
 Testerna kör alla verktyg mot en riktig Reknir med en egen, tom databas:
 

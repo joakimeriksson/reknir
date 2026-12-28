@@ -21,14 +21,17 @@ def main() -> None:
     api_url = os.environ.get("REKNIR_API_URL", "http://localhost:8000")
     if urlsplit(api_url).scheme not in ("http", "https"):
         sys.exit(f"REKNIR_API_URL ska vara en adress som https://reknir.example.com, inte {api_url!r}")
-    reknir = Reknir(api_url.removesuffix("/").removesuffix("/api"))
+    api_url = api_url.removesuffix("/").removesuffix("/api")
+    # A program on the same computer uses the address people use. In Docker only APP_URL says what that is.
+    app_url = os.environ.get("APP_URL") or (None if args.http else api_url)
+    reknir = Reknir(api_url, app_url)
     # One line per call to Reknir would put what is searched for in the log
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
     if args.http:
         import uvicorn
 
-        app = http_app(reknir, os.environ.get("APP_URL"), os.environ.get("MCP_ALLOWED_HOSTS"))
+        app = http_app(reknir, app_url, os.environ.get("MCP_ALLOWED_HOSTS"))
         port = int(os.environ.get("MCP_PORT", "8080"))
         uvicorn.run(app, host=os.environ.get("MCP_HOST", "127.0.0.1"), port=port)
         return

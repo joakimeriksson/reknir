@@ -15,7 +15,7 @@ Modern, self-hosted bookkeeping system for Swedish businesses with full BAS kont
 - Balance sheet, income statement, general ledger, aging analysis and cash flow
 - SIE4 import/export for integration with other accounting software
 - AI bookkeeping assistant powered by Ollama (local LLM)
-- MCP server that lets Claude and other AI clients read the books and suggest how to book something
+- MCP server that lets Claude and other AI clients read the books and propose bookings, which a person approves in Reknir
 - Multi-user authentication with role-based access
 - Backup and restore of the whole system (database dump + all documents, migrated on restore), with GUI, scheduler and CLI
 - Per-company export/import archives for moving a company between installations

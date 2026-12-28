@@ -32,6 +32,8 @@ services:
     environment:
       REKNIR_API_URL: http://backend:8000
       MCP_ALLOWED_HOSTS: mcp
+      # The upload link is tried for real
+      APP_URL: http://backend:8000
     depends_on:
       - backend
 

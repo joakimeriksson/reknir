@@ -29,6 +29,8 @@ Differences from the original proposal, as built:
     events (`year_end_closings.json`)
 
   Older archives without these files import as before, and `format_version` is still 1;
+- proposals from an AI and upload links are not part of the archive. What was approved
+  is in the books and in the audit log;
 - the SIE cross-check after import reports a warning rather than failing, since
   the ledger rows are inserted verbatim and already checked to balance.
 

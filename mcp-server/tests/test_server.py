@@ -28,7 +28,7 @@ def fake_reknir(request: httpx2.Request) -> httpx2.Response:
 
 
 def reknir(handler=fake_reknir) -> Reknir:
-    return Reknir("http://reknir", transport=httpx2.MockTransport(handler))
+    return Reknir("http://reknir", "https://bok.example.com", httpx2.MockTransport(handler))
 
 
 def ask(question, server=None):
@@ -47,14 +47,35 @@ def call(tool: str, server=None, **arguments):
 # --- what is offered -------------------------------------------------------------------------------------------------
 
 
-def test_every_tool_only_reads_and_explains_itself():
+PROPOSING = {
+    "propose_verification",
+    "propose_supplier_invoice",
+    "propose_customer_invoice",
+    "propose_payment",
+    "propose_expense",
+    "propose_reversal",
+    "create_upload_link",
+    "withdraw_proposal",
+}
+TOOLS = 24
+
+
+def every_field(schema):
+    """The fields of the arguments and of the objects inside them."""
+    for part in (schema, *schema.get("$defs", {}).values()):
+        assert part.get("additionalProperties") is False, part
+        yield from part["properties"].items()
+
+
+def test_every_tool_explains_itself_and_says_what_it_may_do():
     tools = ask(lambda client: client.list_tools()).tools
-    assert len(tools) == 14
+    assert len(tools) == TOOLS
+    assert {t.name for t in tools if not t.annotations.read_only_hint} == PROPOSING
     for tool in tools:
-        assert tool.annotations.read_only_hint is True, tool.name
+        if tool.name in PROPOSING:
+            assert tool.annotations.destructive_hint is False, tool.name
         assert tool.title and len(tool.description) > 60, tool.name
-        assert tool.input_schema["additionalProperties"] is False, tool.name
-        for name, field in tool.input_schema["properties"].items():
+        for name, field in every_field(tool.input_schema):
             assert field.get("description"), f"{tool.name}.{name}"
 
 
@@ -62,6 +83,9 @@ def test_unknown_arguments_are_refused():
     """Ignoring them would give an answer for something else than what was asked."""
     failed, text = call("search_verifications", account=1930)
     assert failed and "account" in text and "Extra inputs are not permitted" in text
+    line = {"account_number": 5410, "debet": 100}
+    failed, text = call("propose_verification", company_id=1, lines=[line, line])
+    assert failed and "lines.0.debet" in text and "Extra inputs are not permitted" in text
 
 
 def test_the_company_has_to_be_chosen_when_there_are_several():
@@ -84,14 +108,17 @@ def test_guides_are_tools_and_prompts():
         assert guides.text(name) in text
 
 
-def test_guides_only_name_tools_that_exist():
-    tools = {t.name for t in ask(lambda client: client.list_tools()).tools}
-    fields = {"default_accounts", "first_open_date", "payment_terms_days", "left_to_pay", "closing_balance"}
-    fields |= {"deadlines", "attention", "warnings", "accounts_outside_the_declaration", "customer_aging"}
-    fields |= {"supplier_aging"}
+def test_guides_only_name_what_exists():
+    tools = ask(lambda client: client.list_tools()).tools
+    known = {t.name for t in tools} | set(guides.NAMES)
+    for name, field in (pair for t in tools for pair in every_field(t.input_schema)):
+        known |= {name, *field.get("enum", [])}
+    # fields in the answers
+    known |= {"default_accounts", "first_open_date", "payment_terms_days", "left_to_pay", "closing_balance"}
+    known |= {"deadlines", "attention", "warnings", "accounts_outside_the_declaration"}
     for name in guides.NAMES:
         quoted = {part.partition("(")[0] for part in guides.text(name).split("`")[1::2]}
-        assert quoted <= tools | fields | set(guides.NAMES), name
+        assert quoted <= known, name
 
 
 # --- errors ----------------------------------------------------------------------------------------------------------
@@ -148,7 +175,7 @@ def test_a_working_api_key_is_required(authorization):
 def test_the_key_opens_the_server():
     response = post({"authorization": f"Bearer {KEY}"})
     assert response.status_code == 200, response.text
-    assert len(response.json()["result"]["tools"]) == 14
+    assert len(response.json()["result"]["tools"]) == TOOLS
 
 
 def test_foreign_hosts_and_origins_are_refused():

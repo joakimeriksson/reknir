@@ -1,4 +1,4 @@
-"""The tools the AI can use. All of them only read.
+"""The tools that read. Those that propose something are in proposals.py.
 
 What they have in common:
 - account numbers and verification numbers (A12) as in the books, never internal ids
@@ -17,10 +17,11 @@ from typing import Annotated, Any, Literal
 import anyio.to_thread
 from mcp.server.mcpserver import Context, Image
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from reknir_mcp import guides
-from reknir_mcp.api import KEY_PREFIX, VERIFICATION_NUMBER, Reknir, Session
+from reknir_mcp.api import KEY_PREFIX, MAX_ROWS, Reknir, Session
 from reknir_mcp.documents import read_page
 
 CompanyId = Annotated[int | None, Field(description="Företagets id. Behövs bara när nyckeln gäller flera företag.")]
@@ -37,18 +38,20 @@ InvoiceKind = Annotated[
 
 INVOICE_PATHS = {"customer": "/api/invoices/", "supplier": "/api/supplier-invoices/"}
 ENTITY_NAMES = {"supplier_invoice": "supplier_invoice_id", "invoice": "customer_invoice_id", "expense": "expense_id"}
-# Rows read from Reknir when the filtering is done here
-MAX_ROWS = 1000
 
 
-def read_tool(title: str) -> Callable:
-    """Mark a method as a tool, with the title people see in Claude."""
+def tool(title: str, hints: ToolAnnotations) -> Callable:
+    """Mark a method as a tool, with the title people see in Claude and what it may do."""
 
     def mark(method: Callable) -> Callable:
-        method.tool_title = title
+        method.tool_title, method.tool_hints = title, hints
         return method
 
     return mark
+
+
+def read_tool(title: str) -> Callable:
+    return tool(title, ToolAnnotations(read_only_hint=True, open_world_hint=False))
 
 
 def number(value: Any) -> float:
@@ -110,7 +113,7 @@ def document_rows(attachments: list[dict]) -> list[dict]:
     return [{"document_id": a["attachment_id"], "file": a["original_filename"]} for a in attachments]
 
 
-class ReknirTools:
+class Tools:
     def __init__(self, reknir: Reknir, key: str | None = None):
         self._reknir = reknir
         self._key = key
@@ -124,6 +127,8 @@ class ReknirTools:
             raise ToolError("Anslutningen saknar API-nyckel från Reknir.")
         return Session(self._reknir, key)
 
+
+class ReadTools(Tools):
     # --- the company -------------------------------------------------------------------------------------------------
 
     @read_tool("Företagets förutsättningar")
@@ -159,7 +164,7 @@ class ReknirTools:
         offset: Offset = 0,
         company_id: CompanyId = None,
     ) -> str:
-        """Sök i företagets kontoplan. Föreslå bara konton som finns här. Saldot är debet minus kredit, så skulder,
+        """Sök i företagets kontoplan, så att du föreslår konton som finns. Saldot är debet minus kredit, så skulder,
         eget kapital och intäkter är normalt negativa."""
         r = self._session(ctx)
         company = await r.company(company_id)
@@ -175,8 +180,8 @@ class ReknirTools:
         hint = None
         if not found:
             hint = (
-                "Inget konto matchar. Pröva ett annat ord eller bara de två första siffrorna. Saknas kontot får "
-                "användaren lägga upp det under Inställningar, med nummer och namn enligt BAS."
+                "Inget konto matchar. Pröva ett annat ord eller bara de två första siffrorna. Ett vanligt konto i BAS "
+                "kan föreslås ändå: Reknir lägger till det i kontoplanen när förslaget godkänns."
             )
         return answer({"fiscal_year": year["label"], **page(found[offset:], limit, offset, "accounts"), "hint": hint})
 
@@ -276,23 +281,11 @@ class ReknirTools:
     ) -> str:
         """Hämta en verifikation med kontering, underlag och om den är rättad."""
         r = self._session(ctx)
-        parsed = VERIFICATION_NUMBER.match(number)
-        if parsed is None:
-            raise ToolError("Skriv numret med serie, till exempel A12.")
         company = await r.company(company_id)
         year = await r.fiscal_year(company, fiscal_year)
-        wanted = parsed[1].upper() + str(int(parsed[2]))
-        found = await r.get(
-            "/api/verifications/", company_id=company["id"], fiscal_year_id=year["id"], search=wanted, limit=MAX_ROWS
-        )
-        hit = next((v for v in found if f"{v['series'].upper()}{v['verification_number']}" == wanted), None)
-        if hit is None:
-            raise ToolError(
-                f"{wanted} finns inte i {year['label']}. Numren börjar om varje år, så pröva ett annat fiscal_year."
-            )
-        details, attachments = await r.get_all(
-            [f"/api/verifications/{hit['id']}", f"/api/verifications/{hit['id']}/attachments"]
-        )
+        wanted, verification_id = await r.verification(company, year, number)
+        path = f"/api/verifications/{verification_id}"
+        details, attachments = await r.get_all([path, f"{path}/attachments"])
         linked = await r.verification_numbers(
             {details["reverses_verification_id"], details["reversed_by_verification_id"]}
         )
@@ -511,6 +504,7 @@ class ReknirTools:
                 continue
             rows.append(
                 {
+                    f"{kind}_id": c["id"],
                     "name": c["name"],
                     "org_number": c["org_number"],
                     "city": c["city"],
@@ -741,7 +735,9 @@ class ReknirTools:
     async def list_documents(
         self,
         ctx: Context,
-        unused: Annotated[bool, Field(description="Visa bara underlag som inte hör till något än.")] = False,
+        unused: Annotated[
+            bool, Field(description="Visa bara underlag som varken hör till något bokfört eller till ett förslag.")
+        ] = False,
         query: Annotated[str | None, Field(description="Ord i filnamnet.")] = None,
         limit: Limit = 25,
         offset: Offset = 0,
@@ -751,7 +747,11 @@ class ReknirTools:
         r = self._session(ctx)
         company = await r.company(company_id)
         files = await r.get("/api/attachments/", company_id=company["id"], limit=MAX_ROWS)
-        found = [f for f in files if matches(query, f["original_filename"]) and not (unused and f["links"])]
+        found = [
+            f
+            for f in files
+            if matches(query, f["original_filename"]) and not (unused and (f["links"] or f["proposal_id"]))
+        ]
         shown = found[offset : offset + limit]
         numbers = await r.verification_numbers(
             {link["entity_id"] for f in shown for link in f["links"] if link["entity_type"] == "verification"}
@@ -771,6 +771,7 @@ class ReknirTools:
                         "file": f["original_filename"],
                         "uploaded": f["created_at"][:10],
                         "belongs_to": [belongs_to(link) for link in f["links"]],
+                        "waits_in_proposal": f["proposal_id"],
                     }
                     for f in shown
                 ],

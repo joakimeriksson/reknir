@@ -4,7 +4,7 @@ Kontrollera att bokföringen för en månad är hel och stämmer innan den räkn
 
 Gå igenom allt och redovisa sedan i tre delar: **stämmer**, **behöver rättas** och **behöver svar från användaren**. Visa nummer, datum och belopp för varje sak som ska åtgärdas.
 
-1. **Förutsättningar.** `get_company_context`: är månaden låst, och finns det något under `attention`? Saknade verifikationsnummer ska förklaras i Reknir.
+1. **Förutsättningar.** `get_company_context`: är månaden låst, och finns det något under `attention`? Saknade verifikationsnummer ska förklaras i Reknir. Förslag som väntar (`list_proposals`) är inte bokförda än och syns inte i siffrorna.
 2. **Banken.** `get_account_ledger(1930)` för månaden. Be om saldot enligt kontoutdraget sista dagen och jämför med `closing_balance`. Skiljer det: gå igenom rad för rad med utdraget och leta efter det som saknas, är dubbelt eller har fel belopp. Gör likadant med andra konton på 19xx som används.
 3. **Skattekontot**, om 1630 används: jämför med saldot hos Skatteverket.
 4. **Underlag.** `search_verifications(without_document=true)` för månaden. Köp ska ha kvitto eller faktura. Betalningar av fakturor och egna överföringar kan hänvisa till det som redan finns.
@@ -14,5 +14,7 @@ Gå igenom allt och redovisa sedan i tre delar: **stämmer**, **behöver rättas
 8. **Utlägg.** `list_expenses(status="approved")` är godkända men inte utbetalda.
 9. **Ägaren.** Aktiebolag: vad är bolaget skyldigt ägaren på 2893? Ett positivt saldo betyder att ägaren är skyldig bolaget pengar, och det ska användaren få veta direkt. Enskild firma: är något privat bokfört som kostnad, eller tvärtom?
 10. **Rimligheten.** `get_report("monthly_result")`: sticker månaden ut mot de andra? Saknas något som brukar komma varje månad, till exempel hyra, telefon eller försäkring?
+
+Lägg förslag på det som ska åtgärdas när användaren har sagt ja: `propose_verification` för det som saknas och `propose_reversal` för det som är fel bokfört.
 
 Är företaget momsregistrerat och perioden slut: fortsätt med guiden `momskontroll`.

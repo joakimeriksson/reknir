@@ -476,9 +476,30 @@ företaget. Chatten (`get_company_info`) och MCP-servern använder samma svar. E
 Ett personnummer (enskild firma) lämnas aldrig ut.
 
 **MCP-server (`mcp-server/`):**
-Låter Claude och andra AI-program läsa bokföringen, över HTTP på `/mcp` eller med stdio. Eget paket och egen container,
-eftersom MCP-paketet kräver nyare beroenden än backend. Den har bara läsverktyg, hämtar allt från REST-API:et med nyckeln
-som följde med frågan och sparar inget. Se `mcp-server/README.md` för anslutning, verktyg, guider och tester.
+Låter Claude och andra AI-program läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med stdio. Eget paket och
+egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom REST-API:et med nyckeln som
+följde med frågan och sparar inget. Se `mcp-server/README.md` för anslutning, verktyg, guider och tester.
+
+**Förslag (`services/proposal_service.py`, `/api/proposals`, sidan `/proposals`):**
+En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. Inget bokförs före godkännandet.
+
+- Slag: `verification`, `supplier_invoice` (även ny leverantör och betalning), `customer_invoice` (även ny kund),
+  `payment`, `expense` och `reversal`. Innehållet beskrivs i `schemas/proposal.py`, med kontonummer i stället för id.
+- **Samma kod provkör och bokför.** `try_out` kör förslaget på riktigt och rullar tillbaka. Personen ser alltså exakt det
+  som bokförs. Därför gör tjänsterna (`invoicing_service`, `correction_service`, `expense_service`) aldrig `commit`: det
+  gör bara routern.
+- Godkännandet kör allt på nytt och jämför med ett fingeravtryck av det personen såg. Skiljer det sig blir det 409. Två
+  samtidiga godkännanden bokför en gång (`with_for_update`).
+- API-nycklar har en nivå: `read`, `propose` eller `full` (`dependencies.py`). Ingen nivå får godkänna, ändra eller avslå.
+- Personen ändrar ett steg i samma formulär som när posten läggs in för hand (`onSave` i formulären). AI:ns första version
+  sparas i `original_payload`.
+- Kvitton: `AttachmentLink` skapas vid godkännandet, så filen följer med till fakturan och verifikationen.
+  `/api/upload-links` ger en engångslänk (15 minuter, en fil) som öppnas utan inloggning på `/upload/:token`.
+
+**Köp från andra EU-länder (`services/reverse_charge.py`):**
+Leverantörsfakturor har `vat_type`: `domestic`, `eu_goods` eller `eu_services`. För EU-köp räknar Reknir ut momsen på
+2614/2624/2634 och 2645. Beloppet hamnar på 4515–4517 (varor, ruta 20) eller 4535–4537 (tjänster, ruta 21). Väljs ett annat
+kostnadskonto bokförs beloppet även där, med 4598 som motkonto.
 
 ### 14. Anläggningsregister
 Inventarier, datorer, bilar och maskiner med avskrivningsplan. Koden finns i `services/fixed_asset_service.py`
