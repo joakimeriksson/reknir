@@ -259,6 +259,9 @@ def _do_supplier_invoice(db: Session, out: Outcome, data: SupplierInvoicePayload
 
     lines = []
     for row in data.lines:
+        # A purchase from another EU country has an account of its own if none is given, the 45xx of its VAT rate
+        if not row.account_number and not reverse_charge.is_eu(data.vat_type):
+            raise ProposalError(f"Ange kostnadskonto för raden ”{row.description}”.")
         account = _account(db, company, year, row.account_number) if row.account_number else None
         lines.append(
             SupplierInvoiceLineCreate(
@@ -274,7 +277,7 @@ def _do_supplier_invoice(db: Session, out: Outcome, data: SupplierInvoicePayload
             **data.model_dump(exclude={"supplier_id", "new_supplier", "lines", "total_amount", "payment"}),
         ),
     )
-    if data.total_amount is not None and abs(invoice.total_amount - data.total_amount) >= 1:
+    if out.strict and data.total_amount is not None and abs(invoice.total_amount - data.total_amount) >= 1:
         raise ProposalError(
             f"Raderna blir {_kr(invoice.total_amount)}, men fakturan är på {_kr(data.total_amount)}. Kontrollera antal, "
             "pris utan moms och momssats på varje rad."
@@ -309,7 +312,7 @@ def _do_supplier_invoice(db: Session, out: Outcome, data: SupplierInvoicePayload
             None,
             data.payment.account_number,
             None,
-            edit="supplier_invoice",
+            edit="payment",
         )
     elif verification is None:
         out.notes.append("Med kontantmetoden bokförs fakturan när den betalas, så det blir ingen verifikation nu.")
@@ -726,7 +729,11 @@ def parse(kind: str, payload: dict) -> BaseModel:
         data = PAYLOADS[kind].model_validate(payload)
     except ValidationError as e:
         detail = [
-            {"loc": list(error["loc"]), "msg": error["msg"].removeprefix("Value error, "), "type": error["type"]}
+            {
+                "loc": ["payload", *error["loc"]],
+                "msg": error["msg"].removeprefix("Value error, "),
+                "type": error["type"],
+            }
             for error in e.errors(include_url=False, include_context=False, include_input=False)
         ]
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from e
@@ -823,6 +830,8 @@ def update(db: Session, proposal: Proposal, payload: dict | None, attachment_ids
     documents = document_ids(proposal)
     if attachment_ids is not None:
         documents = _check_documents(db, proposal.company_id, attachment_ids)
+    if data == PAYLOADS[proposal.kind].model_validate_json(proposal.payload) and documents == document_ids(proposal):
+        return proposal  # opened and saved without a change
     trial = try_out(db, _company(db, proposal), proposal.kind, data, documents, user)
     before = proposal.payload
     _store(proposal, trial, data, documents)

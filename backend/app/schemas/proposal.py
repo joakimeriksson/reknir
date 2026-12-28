@@ -110,7 +110,7 @@ class SupplierInvoicePayload(_Strict):
     reference: str | None = None
     vat_type: Literal["domestic", "eu_goods", "eu_services"] = "domestic"
     lines: list[InvoiceRow] = Field(..., min_length=1, max_length=200)
-    # What it says on the invoice, to catch a line that was misread
+    # What it says on the invoice, to catch a line that an AI has misread
     total_amount: Amount | None = Field(None, ge=0)
     payment: InvoicePaid | None = None
     allow_duplicate: bool = False

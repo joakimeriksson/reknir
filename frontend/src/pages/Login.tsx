@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { systemService } from '../services/systemService';
+import { takeRememberedPage } from '../utils/returnTo';
 import { LogIn, Loader2 } from 'lucide-react';
 
 const Login: React.FC = () => {
@@ -37,7 +38,7 @@ const Login: React.FC = () => {
 
     try {
       await login(email, password);
-      navigate('/');
+      navigate(takeRememberedPage());
     } catch (err: any) {
       console.error('Login error:', err);
       if (err.response?.status === 401) {

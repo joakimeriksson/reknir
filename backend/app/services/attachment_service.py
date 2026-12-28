@@ -10,41 +10,17 @@ from app.services.storage import ATTACHMENTS_DIR
 
 # Storage configuration: see app.services.storage
 
-# Allowed MIME types
-ALLOWED_MIME_TYPES = {
-    "application/pdf",
-    "image/jpeg",
-    "image/png",
-    "image/gif",
+# How each allowed kind of file begins. What a file is called says nothing about whether it can be read.
+SIGNATURES = {
+    b"%PDF-": "application/pdf",
+    b"\xff\xd8\xff": "image/jpeg",
+    b"\x89PNG": "image/png",
+    b"GIF8": "image/gif",
 }
+ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".gif"}
 
 # Maximum file size (30 MB)
 MAX_FILE_SIZE = 30 * 1024 * 1024
-
-
-def validate_file_type(mime_type: str) -> bool:
-    """Check if MIME type is allowed"""
-    return mime_type in ALLOWED_MIME_TYPES
-
-
-def validate_file_extension(filename: str) -> bool:
-    """Check if file extension is allowed"""
-    allowed_extensions = {".pdf", ".jpg", ".jpeg", ".png", ".gif"}
-    ext = Path(filename).suffix.lower()
-    return ext in allowed_extensions
-
-
-def get_mime_type_from_extension(filename: str) -> str:
-    """Get MIME type from file extension"""
-    ext = Path(filename).suffix.lower()
-    mime_map = {
-        ".pdf": "application/pdf",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".gif": "image/gif",
-    }
-    return mime_map.get(ext, "application/octet-stream")
 
 
 def generate_storage_filename(original_filename: str) -> str:
@@ -73,7 +49,7 @@ async def save_file(file: UploadFile, storage_filename: str) -> tuple[int, str]:
     if size_bytes > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File too large. Maximum size is {MAX_FILE_SIZE // (1024 * 1024)} MB",
+            detail=f"Filen är för stor. Högst {MAX_FILE_SIZE // (1024 * 1024)} MB.",
         )
 
     # Calculate checksum
@@ -101,37 +77,22 @@ def file_exists(storage_filename: str) -> bool:
 
 
 def validate_upload(file: UploadFile) -> str:
-    """
-    Validate uploaded file.
-    Returns the validated MIME type.
-    Raises HTTPException if invalid.
-    """
-    if not file.filename:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Filename is required",
-        )
+    """The MIME type of an uploaded receipt or invoice, from its content. 400 if it is empty or something else."""
 
-    # Validate extension
-    if not validate_file_extension(file.filename):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Allowed types: PDF, JPG, PNG, GIF",
-        )
+    def refuse(reason: str) -> HTTPException:
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
-    # Get MIME type (prefer content_type from upload, fallback to extension)
-    mime_type = file.content_type
-    if not mime_type or mime_type == "application/octet-stream":
-        mime_type = get_mime_type_from_extension(file.filename)
-
-    # Validate MIME type
-    if not validate_file_type(mime_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid MIME type: {mime_type}. Allowed types: PDF, JPG, PNG, GIF",
-        )
-
-    return mime_type
+    if not file.filename or Path(file.filename).suffix.lower() not in ALLOWED_EXTENSIONS:
+        raise refuse("Filen måste vara en PDF, JPG, PNG eller GIF.")
+    start = file.file.read(1024)
+    file.file.seek(0)
+    if not start:
+        raise refuse("Filen är tom. Skicka den igen.")
+    for signature, mime_type in SIGNATURES.items():
+        # A PDF may have a few other bytes before it begins
+        if start.startswith(signature) or (mime_type == "application/pdf" and signature in start):
+            return mime_type
+    raise refuse("Filen går inte att läsa som PDF, JPG, PNG eller GIF. Öppna den och spara den i något av formaten.")
 
 
 async def store_upload(db: Session, company_id: int, file: UploadFile, user_id: int) -> Attachment:

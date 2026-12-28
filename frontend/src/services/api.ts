@@ -67,7 +67,11 @@ import type {
   AuditLogEntry,
   AgingReport,
   CashFlowReport,
+  Proposal,
+  ProposalList,
+  ProposalStatus,
 } from '@/types'
+import { rememberPage } from '@/utils/returnTo'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
 
@@ -89,6 +93,9 @@ api.interceptors.request.use(
   }
 )
 
+// Pages that work without logging in. An old token in the browser must not take the visitor away from them.
+const PUBLIC_PAGE = /^\/(login|setup|invite|reset-password|upload)(\/|$)/
+
 // Handle 401 unauthorized responses
 api.interceptors.response.use(
   (response) => response,
@@ -96,8 +103,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       // Token is invalid or expired, clear it
       localStorage.removeItem('auth_token')
-      // Redirect to login if not already there
-      if (window.location.pathname !== '/login') {
+      if (!PUBLIC_PAGE.test(window.location.pathname)) {
+        rememberPage()
         window.location.href = '/login'
       }
     }
@@ -445,6 +452,28 @@ export const attachmentApi = {
   download: (id: number) => api.get(`/attachments/${id}/content`, { responseType: 'blob' }),
   delete: (id: number) => api.delete(`/attachments/${id}`),
   list: (companyId: number) => api.get<Attachment[]>('/attachments/', { params: { company_id: companyId } }),
+}
+
+// Proposals from an AI
+export const proposalApi = {
+  list: (companyId: number, status?: ProposalStatus, limit?: number) =>
+    api.get<ProposalList>('/proposals/', { params: { company_id: companyId, status, limit } }),
+  get: (id: number) => api.get<Proposal>(`/proposals/${id}`),
+  update: (id: number, data: { payload?: Proposal['payload']; attachment_ids?: number[] }) =>
+    api.patch<Proposal>(`/proposals/${id}`, data),
+  /** The fingerprint is that of the preview the person has read */
+  approve: (id: number, fingerprint: string) => api.post<Proposal>(`/proposals/${id}/approve`, { fingerprint }),
+  reject: (id: number, note?: string) => api.post<Proposal>(`/proposals/${id}/reject`, { note }),
+}
+
+// One-time links for uploading a receipt without logging in
+export const uploadLinkApi = {
+  get: (token: string) => api.get<{ company_name: string; expires_at: string }>(`/upload-links/${token}`),
+  upload: (token: string, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return api.post<{ attachment_id: number; original_filename: string }>(`/upload-links/${token}`, formData)
+  },
 }
 
 // SIE4 Import/Export

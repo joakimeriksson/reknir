@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom'
-import { Home, FileText, PieChart, Settings, Settings2, Receipt, BookOpen, Users, Wallet, LogOut, User, UserCog, Mail, Package, ClipboardCheck } from 'lucide-react'
+import { Home, FileText, PieChart, Settings, Settings2, Receipt, BookOpen, Users, Wallet, LogOut, User, UserCog, Mail, Package, ClipboardCheck, Inbox, Menu, X } from 'lucide-react'
 import Dashboard from './pages/Dashboard'
+import Proposals from './pages/Proposals'
+import ProposalDetail from './pages/ProposalDetail'
+import UploadReceipt from './pages/UploadReceipt'
 import Verifications from './pages/Verifications'
 import VerificationDetail from './pages/VerificationDetail'
 import Invoices from './pages/Invoices'
@@ -34,7 +37,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ChatFAB from './components/ai/ChatFAB'
 import ChatPanel from './components/ai/ChatPanel'
 import { AIFormProvider } from './contexts/AIFormContext'
-import { aiApi } from './services/api'
+import { aiApi, proposalApi } from './services/api'
 
 function App() {
   return (
@@ -49,6 +52,7 @@ function App() {
                 <Route path="/login" element={<Login />} />
                 <Route path="/invite/:token" element={<InviteAccept />} />
                 <Route path="/reset-password/:token" element={<ResetPassword />} />
+                <Route path="/upload/:token" element={<UploadReceipt />} />
                 <Route path="/setup" element={<Setup />} />
                 <Route path="/*" element={<ProtectedRoute><AppContent /></ProtectedRoute>} />
               </Routes>
@@ -77,8 +81,28 @@ function AppContent() {
     })
   }, [])
 
-  const menuItems = [
+  // On a small screen the menu is hidden until the button in the top bar is pressed
+  const [menuOpen, setMenuOpen] = useState(false)
+  useEffect(() => setMenuOpen(false), [location.pathname])
+
+  const [waiting, setWaiting] = useState(0)
+  const companyId = selectedCompany?.id
+  const countWaiting = useCallback(() => {
+    if (!companyId) {
+      setWaiting(0)
+      return
+    }
+    proposalApi.list(companyId, 'pending', 1).then((r) => setWaiting(r.data.counts.pending)).catch(() => setWaiting(0))
+  }, [companyId])
+  useEffect(() => {
+    countWaiting()
+    window.addEventListener('focus', countWaiting)
+    return () => window.removeEventListener('focus', countWaiting)
+  }, [countWaiting, location.pathname])
+
+  const menuItems: { path: string; icon: typeof Home; label: string; badge?: number }[] = [
     { path: '/', icon: Home, label: 'Översikt' },
+    { path: '/proposals', icon: Inbox, label: 'Förslag', badge: waiting },
     { path: '/invoices', icon: Receipt, label: 'Fakturor' },
     { path: '/expenses', icon: Wallet, label: 'Utlägg' },
     { path: '/verifications', icon: FileText, label: 'Verifikationer' },
@@ -97,14 +121,46 @@ function AppContent() {
   }
 
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="flex flex-col md:flex-row h-screen bg-gray-50">
+      {/* Top bar, small screens only */}
+      <div className="md:hidden h-14 flex-shrink-0 flex items-center px-4 bg-white border-b border-gray-200">
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          aria-label="Öppna menyn"
+          aria-expanded={menuOpen}
+          className="relative p-1 -ml-1"
+        >
+          <Menu className="w-6 h-6 text-gray-600" />
+          {waiting > 0 && (
+            <span className="absolute -top-0.5 -right-1.5 min-w-[1rem] h-4 px-1 text-[10px] leading-4 font-semibold text-center rounded-full bg-primary-600 text-white">
+              {waiting}
+            </span>
+          )}
+        </button>
+        <span className="ml-4 text-xl font-bold text-primary-600" style={{ fontFamily: "'MedievalSharp', serif" }}>
+          REKNIR
+        </span>
+      </div>
+      {menuOpen && <div className="md:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setMenuOpen(false)} />}
+
       {/* Sidebar */}
-      <div className="w-64 bg-white border-r border-gray-200 flex flex-col">
+      <div
+        className={`${menuOpen ? 'flex fixed inset-y-0 left-0 z-50 shadow-xl' : 'hidden'} md:flex md:static md:z-auto md:shadow-none w-64 bg-white border-r border-gray-200 flex-col`}
+      >
         {/* Logo */}
-        <div className="h-16 flex items-center px-6 border-b border-gray-200">
+        <div className="h-16 flex items-center justify-between px-6 border-b border-gray-200">
           <h1 className="text-2xl font-bold text-primary-600" style={{ fontFamily: "'MedievalSharp', serif" }}>
             REKNIR
           </h1>
+          <button
+            type="button"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Stäng menyn"
+            className="md:hidden p-1 -mr-2 text-gray-500"
+          >
+            <X className="w-6 h-6" />
+          </button>
         </div>
 
         {/* Navigation */}
@@ -126,6 +182,11 @@ function AppContent() {
               >
                 <Icon className={`w-5 h-5 mr-3 ${isActive ? 'text-primary-600' : 'text-gray-500'}`} />
                 {item.label}
+                {!!item.badge && (
+                  <span className="ml-auto min-w-[1.5rem] px-2 py-0.5 text-xs font-semibold text-center rounded-full bg-primary-600 text-white">
+                    {item.badge}
+                  </span>
+                )}
               </Link>
             )
           })}
@@ -218,10 +279,12 @@ function AppContent() {
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="max-w-7xl mx-auto">
             <Routes>
               <Route path="/" element={<Dashboard />} />
+              <Route path="/proposals" element={<Proposals />} />
+              <Route path="/proposals/:proposalId" element={<ProposalDetail onDecided={countWaiting} />} />
               <Route path="/invoices" element={<Invoices />} />
               <Route path="/invoices/:invoiceId" element={<InvoiceDetail />} />
               <Route path="/supplier-invoices/:invoiceId" element={<SupplierInvoiceDetail />} />
@@ -246,7 +309,12 @@ function AppContent() {
       </div>
 
       {/* AI Assistant */}
-      {aiEnabled && <ChatFAB onClick={() => setIsChatOpen(!isChatOpen)} />}
+      {aiEnabled && (
+        // On a phone it would cover the button that approves a proposal
+        <div className={location.pathname.startsWith('/proposals/') ? 'hidden md:block' : ''}>
+          <ChatFAB onClick={() => setIsChatOpen(!isChatOpen)} />
+        </div>
+      )}
       {/* The key starts the chat over when the company changes: a session belongs to one company */}
       <ChatPanel key={selectedCompany?.id} isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
     </div>

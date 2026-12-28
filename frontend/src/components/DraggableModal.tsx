@@ -154,7 +154,10 @@ export default function DraggableModal({
 
   // Position null means centered (default state)
   const [position, setPosition] = useState<Position | null>(null)
-  const [size, setSize] = useState<Size>({ width: defaultWidth, height: defaultHeight })
+  const [size, setSize] = useState<Size>({
+    width: Math.min(defaultWidth, window.innerWidth - 16),
+    height: Math.min(defaultHeight, window.innerHeight - 16),
+  })
   const panelInitialized = useRef(false)
 
   // Drag state
@@ -397,11 +400,11 @@ export default function DraggableModal({
         >
           {/* Draggable header */}
           <div
-            className="px-6 py-4 border-b border-gray-200 bg-white flex justify-between items-center select-none flex-shrink-0"
+            className="px-4 md:px-6 py-3 md:py-4 border-b border-gray-200 bg-white flex justify-between items-center select-none flex-shrink-0"
             onMouseDown={isMaximized || isPinned ? undefined : handleDragStart}
             style={isMaximized || isPinned ? undefined : { cursor: isDragging ? 'grabbing' : 'grab' }}
           >
-            <h2 className="text-2xl font-bold truncate flex-1">{title}</h2>
+            <h2 className="text-lg md:text-2xl font-bold truncate flex-1">{title}</h2>
             <div className="flex items-center gap-2 ml-4">
               {/* Pin button (before other actions) */}
               {onTogglePinned && (
@@ -456,7 +459,7 @@ export default function DraggableModal({
           </div>
 
           {/* Content area - children ALWAYS here, never remounted */}
-          <div className="flex-1 overflow-y-auto px-6 py-4">
+          <div className="flex-1 overflow-y-auto px-4 md:px-6 py-4">
             {children}
           </div>
 

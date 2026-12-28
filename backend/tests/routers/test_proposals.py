@@ -402,6 +402,8 @@ def test_what_cannot_be_booked_is_refused_with_the_reason(db_session, desk):
         "payment", {"invoice_kind": "customer", "invoice_id": 99, "payment_date": "2025-06-02"}
     )
     assert "id 99 finns inte" in refused("reversal", {"verification_id": 99})
+    row = {"description": "Notställ", "unit_price": 100, "vat_rate": 25}
+    assert "Ange kostnadskonto" in refused("supplier_invoice", supplier_invoice(lines=[row], total_amount=125))
     sold = {"new_customer": {"name": "Skolan"}, "invoice_date": "2025-06-03", "due_date": "2025-07-03"}
     sold["lines"] = [{"description": "Kurs", "unit_price": 100, "vat_rate": 0}]
     assert "Ange intäktskonto" in refused("customer_invoice", sold)
@@ -518,6 +520,8 @@ def test_only_what_was_seen_is_approved(db_session, desk):
 def test_a_person_changes_the_proposal(db_session, desk):
     d = desk()
     proposal = d.propose("supplier_invoice", supplier_invoice())
+    unchanged = d.change(proposal, payload=proposal["payload"], attachment_ids=[])
+    assert unchanged["edited_at"] is None and unchanged["original_payload"] is None
     receipt = d.upload()
     row = {**supplier_invoice()["lines"][0], "account_number": 6110}
     changed = d.change(proposal, payload=supplier_invoice(lines=[row]), attachment_ids=[receipt])
@@ -606,12 +610,14 @@ def test_upload_link_works_once_without_login(client, db_session, desk, claude):
         assert response.status_code == expect, response.text
         return f"/api/upload-links/{response.json().get('token')}"
 
-    def upload(url, name="kvitto.jpg", kind="image/jpeg"):
-        return client.post(url, files={"file": (name, b"bild", kind)})
+    def upload(url, name="kvitto.jpg", content=b"\xff\xd8\xff\xe0"):
+        return client.post(url, files={"file": (name, content, "image/jpeg")})
 
     link = new_link(d.ai)
     assert client.get(link).json()["company_name"] == "Factory Company AB"
-    assert upload(link, "virus.exe", "application/octet-stream").status_code == 400
+    # what cannot be read is refused, and the link can be used again
+    for wrong in [("virus.exe",), ("tom.jpg", b""), ("fel.pdf", b"<html>Not found</html>")]:
+        assert upload(link, *wrong).status_code == 400, wrong
     done = upload(link)
     assert done.status_code == 201, done.text
     assert upload(link).status_code == client.get(link).status_code == 404

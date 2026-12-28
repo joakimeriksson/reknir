@@ -426,7 +426,11 @@ export interface SupplierInvoiceCreateData {
   supplier_invoice_lines: Omit<InvoiceLine, 'id' | 'invoice_id' | 'net_amount' | 'vat_amount' | 'total_amount'>[]
   /** Save it even if the supplier already has an invoice with this number (otherwise 409) */
   allow_duplicate?: boolean
+  vat_type?: SupplierVatType
 }
+
+/** Who accounts for the VAT: the seller, or the buyer for what comes from another EU country */
+export type SupplierVatType = 'domestic' | 'eu_goods' | 'eu_services'
 
 export interface ExpenseCreateData {
   company_id: number
@@ -762,6 +766,8 @@ export interface Attachment {
   created_at: string
   created_by: number
   links?: AttachmentLinkItem[]
+  /** The proposal that waits with it */
+  proposal_id?: number | null
 }
 
 export interface EntityAttachment {
@@ -1399,4 +1405,92 @@ export interface YearClosingStatus {
   completed_at: string | null
   declaration_filed_on: string | null
   annual_report_filed_on: string | null
+}
+
+// Proposals (förslag): made by an AI, booked when a person approves them
+
+export type ProposalKind =
+  | 'verification'
+  | 'supplier_invoice'
+  | 'customer_invoice'
+  | 'payment'
+  | 'expense'
+  | 'reversal'
+
+export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn'
+
+export interface ProposalListItem {
+  id: number
+  kind: ProposalKind
+  status: ProposalStatus
+  title: string
+  summary: string
+  transaction_date: string
+  amount: number
+  has_document: boolean
+  needs_document: boolean
+  created_at: string
+  created_by_name?: string | null
+  decision_note?: string | null
+  verifications: string[]
+}
+
+export interface ProposalList {
+  items: ProposalListItem[]
+  counts: Record<ProposalStatus, number>
+}
+
+export interface ProposalLine {
+  account_number: number
+  account_name: string
+  debit: number
+  credit: number
+  description?: string | null
+  new_account: boolean
+}
+
+/** The form a step can be changed in */
+export type ProposalEdit = ProposalKind | 'supplier' | 'customer'
+
+export interface ProposalStep {
+  kind: 'supplier' | 'customer' | 'supplier_invoice' | 'customer_invoice' | 'verification' | 'payment' | 'expense'
+  title: string
+  lead: string
+  edit: ProposalEdit | null
+  facts: { label: string; value: string }[]
+  lines?: ProposalLine[]
+  /** Set when it has been approved: what the step became */
+  record?: { type: string; id: number }
+  number?: string
+}
+
+export interface ProposalPreview {
+  steps: ProposalStep[]
+  vat: { boxes: { box: string; label: string; amount: number }[]; to_pay: number } | null
+  checks: { ok: boolean; text: string }[]
+  notes: string[]
+  /** Why it cannot be approved now */
+  problem: string | null
+  fingerprint: string
+}
+
+export interface ProposalDocument {
+  attachment_id: number
+  original_filename: string
+  mime_type: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface Proposal extends ProposalListItem {
+  company_id: number
+  reason: string
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one shape per kind, see backend/app/schemas/proposal.py
+  payload: Record<string, any>
+  preview: ProposalPreview
+  documents: ProposalDocument[]
+  edited_by_name?: string | null
+  edited_at?: string | null
+  decided_by_name?: string | null
+  decided_at?: string | null
 }

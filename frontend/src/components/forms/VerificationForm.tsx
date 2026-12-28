@@ -27,6 +27,8 @@ export interface VerificationFormProps {
   accounts: Account[]
   verification?: Verification | null  // null = create new
   initialData?: VerificationInitialData
+  // Takes the filled in form instead of booking it, e.g. to save it in a proposal
+  onSave?: (data: Omit<Verification, 'id'>, attachmentIds: number[]) => Promise<void>
   onSuccess: () => void
   onCancel: () => void
   // Render props for footer buttons (allows parent to control button placement)
@@ -56,6 +58,7 @@ export default function VerificationForm({
   accounts,
   verification,
   initialData,
+  onSave,
   onSuccess,
   onCancel,
   renderFooter,
@@ -191,6 +194,10 @@ export default function VerificationForm({
         })),
       }
 
+      if (onSave) {
+        await onSave(data, pendingAttachmentIds)
+        return
+      }
       if (isEditing) {
         await verificationApi.update(verification.id!, {
           description: formData.description,
@@ -292,7 +299,7 @@ export default function VerificationForm({
       )}
 
       {/* Form fields */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Serie *

@@ -235,7 +235,7 @@ def test_ai_file_upload_access(client, tmp_path, test_company, other_company, ai
         return client.post(
             "/api/ai/chat/upload",
             params={"company_id": company.id},
-            files={"file": ("kvitto.png", b"receipt", "image/png")},
+            files={"file": ("kvitto.png", b"\x89PNG", "image/png")},
             headers=auth_headers,
         ).status_code
 
