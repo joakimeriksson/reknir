@@ -1,10 +1,18 @@
 """Statutory deadlines computed from the company's settings — nothing is downloaded.
 
-VAT (momsdeklaration): due on the 12th of the second month after the period,
-17 August for a period ending in June, the 26th instead of the 12th for monthly
-filers above the large-company threshold (not modelled: Reknir companies are
-small). A date on a Saturday, Sunday, public holiday, midsommarafton, julafton
-or nyårsafton moves to the next working day (Skatteförfarandelagen 2 kap. 4 §).
+VAT (momsdeklaration) per month or quarter: due on the 12th of the second month
+after the period, but the 17th in January and August. Monthly filers above
+40 million kr (the 26th of the next month) are not modelled: Reknir companies are
+small. A date on a Saturday, Sunday, public holiday, midsommarafton, julafton or
+nyårsafton moves to the next working day (Skatteförfarandelagen 2 kap. 4 §).
+
+VAT once a year: the period is the fiscal year. The due date depends on the
+company form and on whether the company has traded with other EU countries:
+- Enskild firma: 12 May the year after, or 26 February with EU trade.
+- Aktiebolag: 12 Dec / 17 Jan / 12 Apr / 17 Aug depending on the month the fiscal
+  year ends (Jan–Apr / May–Jun / Jul–Aug / Sep–Dec, filed digitally), or with EU
+  trade the 26th (in December the 27th) of the second month after the year.
+https://www.skatteverket.se/foretag/moms/deklareramoms/narskajagdeklareramoms.4.6d02084411db6e252fe80008988.html
 
 Annual, depending on the company form (see company_forms; a company without a
 chosen form is judged from its organisation number):
@@ -24,9 +32,15 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.models.account import Account
 from app.models.company import Company, CompanyForm, VATReportingPeriod
 from app.models.fiscal_year import FiscalYear
+from app.models.verification import TransactionLine, Verification
 from app.services import company_forms, ledger_service
+from app.services.vat_report_service import box_for_account
+
+# Boxes in the momsdeklaration for trade with other EU countries
+EU_TRADE_BOXES = {"20", "21", "35", "37", "38", "39"}
 
 
 @dataclass
@@ -38,6 +52,7 @@ class Deadline:
     due: date
     status: str  # open | locked | past | done
     days_left: int
+    note: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -48,6 +63,7 @@ class Deadline:
             "due": self.due.isoformat(),
             "status": self.status,
             "days_left": self.days_left,
+            "note": self.note,
         }
 
 
@@ -119,16 +135,47 @@ def _add_months(d: date, months: int) -> date:
 
 
 def vat_due_date(period_end: date) -> date:
-    """Declaration and payment date for a VAT period ending on ``period_end``."""
-    if period_end.month == 6:
-        due = date(period_end.year, 8, 17)
+    """Declaration and payment date for a month or quarter ending on ``period_end``."""
+    due = _add_months(period_end, 2)
+    return next_working_day(due.replace(day=17 if due.month in (1, 8) else 12))
+
+
+def yearly_vat_due_date(form: CompanyForm | None, year_end: date, eu_trade: bool) -> date:
+    """Declaration and payment date when VAT is reported once a year.
+
+    Without a known company form it is the earliest date that can apply.
+    """
+    if form == CompanyForm.SOLE_TRADER and not eu_trade:
+        due = date(year_end.year + 1, 5, 12)
+    elif form == CompanyForm.LIMITED_COMPANY and not eu_trade:
+        if year_end.month <= 4:
+            due = date(year_end.year, 12, 12)
+        elif year_end.month <= 6:
+            due = date(year_end.year + 1, 1, 17)
+        elif year_end.month <= 8:
+            due = date(year_end.year + 1, 4, 12)
+        else:
+            due = date(year_end.year + 1, 8, 17)
     else:
-        second_month = _add_months(period_end, 2)
-        due = date(second_month.year, second_month.month, 12)
+        due = _add_months(year_end, 2)
+        due = due.replace(day=27 if due.month == 12 else 26)
     return next_working_day(due)
 
 
-def vat_periods(company: Company, year: int) -> list[tuple[str, date, date]]:
+def has_eu_trade(db: Session, company_id: int, start: date, end: date) -> bool:
+    """Whether anything is booked on an account for trade with other EU countries."""
+    used = (
+        db.query(Account.account_number)
+        .join(TransactionLine, TransactionLine.account_id == Account.id)
+        .join(Verification, Verification.id == TransactionLine.verification_id)
+        .filter(Verification.company_id == company_id, Verification.transaction_date.between(start, end))
+        .distinct()
+    )
+    return any(box_for_account(number) in EU_TRADE_BOXES for (number,) in used)
+
+
+def vat_periods(db: Session, company: Company, year: int) -> list[tuple[str, date, date]]:
+    """The VAT periods that end in ``year``. Once a year means per fiscal year."""
     if company.vat_reporting_period == VATReportingPeriod.MONTHLY:
         out = []
         for m in range(1, 13):
@@ -141,7 +188,26 @@ def vat_periods(company: Company, year: int) -> list[tuple[str, date, date]]:
             (f"{year} Q{q}", date(year, 3 * q - 2, 1), _add_months(date(year, 3 * q - 2, 1), 3) - timedelta(days=1))
             for q in range(1, 5)
         ]
-    return [(str(year), date(year, 1, 1), date(year, 12, 31))]
+    fiscal_years = db.query(FiscalYear).filter(
+        FiscalYear.company_id == company.id, FiscalYear.end_date.between(date(year, 1, 1), date(year, 12, 31))
+    )
+    return [(fy.label, fy.start_date, fy.end_date) for fy in fiscal_years.order_by(FiscalYear.start_date)]
+
+
+def _vat_deadline(db: Session, company: Company, start: date, end: date) -> tuple[date, str | None]:
+    """The due date, and what the user has to know about it."""
+    if company.vat_reporting_period != VATReportingPeriod.YEARLY:
+        return vat_due_date(end), None
+    form = company_forms.effective_form(company)
+    early = yearly_vat_due_date(None, end, True)
+    if has_eu_trade(db, company.id, start, end):
+        return early, "Det tidigare datumet gäller eftersom företaget har handlat med andra EU-länder."
+    if form is None:
+        return early, "Välj bolagsform i inställningarna. Datumet kan vara senare."
+    return (
+        yearly_vat_due_date(form, end, False),
+        f"Har företaget handlat med andra EU-länder är sista dagen {early.isoformat()}.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -246,10 +312,10 @@ def upcoming_deadlines(
         return "past" if due < today else "open"
 
     for year in (today.year - 1, today.year, today.year + 1):
-        for name, start, end in vat_periods(company, year):
-            if company.is_vat_registered is False:
-                continue
-            due = vat_due_date(end)
+        if company.is_vat_registered is False:
+            break
+        for name, start, end in vat_periods(db, company, year):
+            due, note = _vat_deadline(db, company, start, end)
             items.append(
                 Deadline(
                     kind="vat",
@@ -259,6 +325,7 @@ def upcoming_deadlines(
                     due=due,
                     status=status_for(end, due),
                     days_left=(due - today).days,
+                    note=note,
                 )
             )
 

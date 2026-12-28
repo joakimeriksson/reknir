@@ -127,6 +127,7 @@ export interface Deadline {
   due: string
   status: 'open' | 'locked' | 'past' | 'done'
   days_left: number
+  note?: string | null
 }
 
 export interface PeriodLockEntry {

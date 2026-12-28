@@ -66,6 +66,8 @@ class PasswordResetRequest(BaseModel):
 class UserResponse(UserBase):
     """Schema for user response (without sensitive data)"""
 
+    # Not EmailStr: a service account has an internal address that is not a real one
+    email: str
     id: int
     is_admin: bool
     is_active: bool

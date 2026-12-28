@@ -59,9 +59,7 @@ export default function Reports() {
       setVatPeriods(periodsRes.data.periods)
 
       // Auto-select the most recent period
-      if (periodsRes.data.periods.length > 0) {
-        setSelectedPeriod(periodsRes.data.periods[periodsRes.data.periods.length - 1])
-      }
+      setSelectedPeriod(periodsRes.data.periods[periodsRes.data.periods.length - 1] ?? null)
     } catch (error) {
       console.error('Failed to load VAT periods:', error)
     }

@@ -83,9 +83,15 @@ Both under **Rapporter**.
 Computed from the company's VAT period, company form and fiscal years. Nothing
 is downloaded.
 
-- VAT declarations: the 12th of the second month after the period, 17 August
-  for the June period, moved past weekends, public holidays and the eves
-  Skatteverket treats as holidays.
+- VAT per month or quarter: the 12th of the second month after the period, but
+  the 17th in January and August.
+- VAT once a year: the period is the fiscal year. Enskild firma 12 May the year
+  after. Aktiebolag 12 December, 17 January, 12 April or 17 August, depending on
+  the month the year ends (filed digitally). If anything is booked on an account
+  for trade with other EU countries, it is the 26th of the second month after
+  the year (the 27th in December).
+- All dates move past weekends, public holidays and the eves Skatteverket
+  treats as holidays.
 - Aktiebolag: the INK2 return, the årsredovisning to Bolagsverket (7 months
   after year end) and the årsstämma (6 months).
 - Enskild firma: Inkomstdeklaration 1 with the NE appendix (2 May).

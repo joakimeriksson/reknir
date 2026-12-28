@@ -58,6 +58,14 @@ def test_key_works_directly_for_its_companies(client, test_company, factory, mak
     assert _customers(client, test_company, _bearer("rknr_" + "0" * 64)) == 401
 
 
+def test_key_can_ask_who_it_is(client, make_key):
+    """The MCP server checks a key this way when an AI connects."""
+    account_id, headers = make_key()
+    response = client.get("/api/auth/me", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == account_id and response.json()["is_service_account"] is True
+
+
 def test_deactivated_and_rotated_keys_stop_at_once(client, test_company, make_key, admin_auth_headers):
     account_id, headers = make_key(test_company)
     url = f"/api/auth/service-accounts/{account_id}"
