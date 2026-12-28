@@ -89,6 +89,11 @@ instead.
 ```bash
 cd ~/reknir
 
+# Reknir runs as user 1000 and stores receipts and backups here. If Docker creates
+# the folders, root owns them and Reknir cannot write to them.
+mkdir -p uploads backups
+sudo chown -R 1000:1000 uploads backups
+
 # Start production stack (compose file and profiles come from .env)
 docker compose up -d
 
@@ -287,6 +292,23 @@ docker compose logs backend
 
 # Restart specific service
 docker compose restart backend
+```
+
+### Receipts or Backups Cannot Be Saved
+
+Reknir runs as user 1000 and has to own the folders it writes to:
+
+```bash
+sudo chown -R 1000:1000 uploads backups
+```
+
+### Check a Backup
+
+Scheduled backups made in production with version 1.3.3 to 1.4.0 can be damaged, since
+several server processes could write to the same file. This tells whether a backup is intact:
+
+```bash
+docker compose exec backend python -m app.cli verify-backup /backups/reknir_backup_xxx.tar.gz
 ```
 
 ### Database Connection Issues

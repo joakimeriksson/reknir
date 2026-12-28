@@ -118,6 +118,8 @@ TUNNEL_TOKEN=your_tunnel_token_here
 **4. Start All Services (Including Cloudflared)**
 
 ```bash
+# Reknir runs as user 1000 and stores receipts and backups here
+mkdir -p uploads backups && sudo chown -R 1000:1000 uploads backups
 docker compose up -d
 ```
 
@@ -297,6 +299,8 @@ Same as Cloudflare Tunnel option above.
 ### Start Services
 
 ```bash
+# Reknir runs as user 1000 and stores receipts and backups here
+mkdir -p uploads backups && sudo chown -R 1000:1000 uploads backups
 docker compose up -d
 ```
 
