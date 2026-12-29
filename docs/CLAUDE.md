@@ -478,7 +478,8 @@ Ett personnummer (enskild firma) lämnas aldrig ut.
 
 **MCP-server (`mcp-server/`):**
 Låter AI-program som Claude, ChatGPT, Codex och Gemini läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med
-stdio. Eget paket och egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom
+stdio. Eget paket och egen container, eftersom MCP-paketet kräver nyare beroenden än backend. I produktion startar containern
+bara med `COMPOSE_PROFILES=mcp`. Resten av Reknir fungerar utan den, och med stdio behövs den inte. Den gör allt genom
 REST-API:et med nyckeln eller inloggningen som följde med frågan och sparar inget. Verktygens scheman hålls enkla (`_plain` i
 `server.py`), eftersom programmen förstår olika delar av JSON Schema. Se `mcp-server/README.md` för anslutning,
 verktyg, guider och tester.

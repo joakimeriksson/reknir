@@ -65,6 +65,9 @@ nano .env
 - `APP_URL`: Your public URL (e.g., `https://reknir.yourdomain.com`) -
   CORS is derived from it automatically
 - Cloudflare Tunnel: see Step 4
+- AI programs over the network: set `COMPOSE_PROFILES=mcp`, or `COMPOSE_PROFILES=tunnel,mcp`
+  together with the tunnel. The MCP server is not started otherwise, and the rest of
+  Reknir works without it. See [mcp-server/README.md](../mcp-server/README.md)
 
 ## Step 4: Setup Cloudflare Tunnel (optional)
 
@@ -105,7 +108,8 @@ docker compose ps
 # - reknir-backend     (fastapi)
 # - reknir-frontend    (static frontend served by nginx)
 # - reknir-nginx       (nginx gateway)
-# - reknir-cloudflared (cloudflare tunnel)
+# - reknir-cloudflared (cloudflare tunnel, with the tunnel profile)
+# - reknir-mcp         (MCP server for AI programs, with the mcp profile)
 ```
 
 ## Step 6: Initialize Database

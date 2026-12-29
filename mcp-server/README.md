@@ -74,7 +74,19 @@ Spärra nyckeln på samma sida. Det gäller direkt.
 
 ## Anslut
 
-Servern startar tillsammans med resten av Reknir (`docker compose up -d`):
+Det finns två sätt:
+
+- **På din egen dator:** programmet startar MCP-servern själv. Det behövs ingen extra container på Reknirs server. Passar den som använder till exempel Claude Desktop. Se [Claude Desktop](#claude-desktop).
+- **Över nätet:** MCP-servern körs som en container bredvid Reknir. Det behövs för program på webben och i mobilen.
+
+I produktion är containern avstängd från början. Slå på den i `.env` och kör `docker compose up -d --build`:
+
+```bash
+# Tillsammans med Cloudflare-tunneln: COMPOSE_PROFILES=tunnel,mcp
+COMPOSE_PROFILES=mcp
+```
+
+I utvecklingsmiljön startar den alltid. Adressen är:
 
 | Miljö | Adress |
 |---|---|
@@ -177,7 +189,9 @@ Kör Gemini i en mapp som du har markerat som betrodd. Annars är anslutningen a
 
 Ange adressen som slutar på `/mcp` och välj **Streamable HTTP** om programmet frågar. Välj OAuth om det finns. Välj annars en nyckel och lägg till huvudet `Authorization: Bearer rknr_...`. Vissa program har ett fält för en nyckel eller token och skriver `Bearer` själva.
 
-Program som startar servern själva, till exempel Claude Desktop, använder stdio. Installera med `pip install ./mcp-server` (Python 3.11 eller senare) och ange:
+### Claude Desktop
+
+Claude Desktop och andra program som startar servern själva använder stdio. Då behövs ingen container, men datorn måste nå Reknir och du behöver en [nyckel](#skapa-en-nyckel). Installera med `pip install ./mcp-server` (Python 3.11 eller senare) och ange:
 
 ```json
 {
@@ -219,6 +233,7 @@ En fil som du lägger i chatten kommer inte till Reknir av sig själv. Be AI:n o
 | "Adressen ska vara …" | Du har lagt in en annan adress i programmet än den som Reknir har i `APP_URL` |
 | 421 `Invalid Host header` | Adressen är inte den i `APP_URL`. Lägg till den i `MCP_ALLOWED_HOSTS`, till exempel `192.168.1.100,reknir.local` |
 | 403 `Invalid Origin header` | En webbplats som inte är tillåten försöker nå servern. Är det din AI-tjänst, lägg till dess adress i `MCP_ALLOWED_ORIGINS` |
+| 502 | Containern `mcp` är inte igång. Slå på den med `COMPOSE_PROFILES=mcp`, se [Anslut](#anslut) |
 | 503 | Reknirs backend svarar inte |
 
 ## För utvecklare
