@@ -214,6 +214,10 @@ du -sh ~/reknir/*
 
 ### Updates
 
+**Do AI programs connect to `/mcp` on this server?** The MCP container used to start by itself. Add `mcp` to
+`COMPOSE_PROFILES` in `.env` before you update, for example `COMPOSE_PROFILES=tunnel,mcp`. Without it the container is
+left out of every update: it keeps running on the old version, or is gone if it has been removed.
+
 ```bash
 cd ~/reknir
 

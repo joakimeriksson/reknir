@@ -456,6 +456,7 @@ export default function Users() {
             <p className="text-sm text-gray-500 mt-1">
               Behövs för program som inte tar emot en nyckel, som ChatGPT och Gemini. En administratör väljer vilka
               företag varje program får nå och vad det får göra. Nycklar fungerar även när det här är avstängt.
+              Programmen ansluter till Reknirs MCP-server, som också måste vara påslagen på servern.
             </p>
             {!signIn.possible && (
               <p className="text-sm text-amber-700 mt-2">

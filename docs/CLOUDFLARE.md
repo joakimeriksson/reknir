@@ -115,6 +115,9 @@ COMPOSE_PROFILES=tunnel
 TUNNEL_TOKEN=your_tunnel_token_here
 ```
 
+If AI programs on the web, such as Claude or ChatGPT, are to connect, use `COMPOSE_PROFILES=tunnel,mcp`. That also starts
+the [MCP server](../mcp-server/README.md).
+
 **4. Start All Services (Including Cloudflared)**
 
 ```bash
