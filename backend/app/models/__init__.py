@@ -1,5 +1,6 @@
 from app.models.account import Account
 from app.models.ai_assistant import AISettings, AIUpload, ChatMessage, ChatSession
+from app.models.attachment import Attachment, AttachmentLink
 from app.models.backup_schedule import BackupSchedule
 from app.models.company import Company
 from app.models.compliance import AuditLog, PeriodLock, VerificationGapExplanation
@@ -29,6 +30,8 @@ __all__ = [
     "AIUpload",
     "ChatMessage",
     "ChatSession",
+    "Attachment",
+    "AttachmentLink",
     "BackupSchedule",
     "AuditLog",
     "PeriodLock",
