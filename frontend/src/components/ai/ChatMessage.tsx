@@ -42,7 +42,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   register_supplier_invoice: 'Bokför leverantörsfaktura',
   mark_supplier_invoice_paid: 'Markera leverantörsfaktura betald',
   create_invoice: 'Skapa faktura',
-  send_invoice: 'Skicka faktura',
+  send_invoice: 'Färdigställ faktura',
   mark_invoice_paid: 'Markera faktura betald',
   create_expense: 'Skapa utlägg',
 }

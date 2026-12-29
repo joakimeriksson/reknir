@@ -371,7 +371,7 @@ async def mark_invoice_paid(
     if invoice.status == InvoiceStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Fakturan måste vara utfärdad (skickad) innan betalning kan registreras",
+            detail="Fakturan måste vara färdigställd innan betalning kan registreras",
         )
 
     # Get company accounting basis
