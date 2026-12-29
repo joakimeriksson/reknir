@@ -61,7 +61,10 @@ services:
 
   # Lets an AI read the books and make proposals, with a login or a key (see
   # mcp-server/README.md). It answers at APP_URL/mcp and refuses other addresses.
+  # Opt-in: started only with COMPOSE_PROFILES=mcp. A program on your own computer,
+  # such as Claude Desktop, can run the MCP server itself and does not need it.
   mcp:
+    profiles: ["mcp"]
     build: ./mcp-server
     container_name: reknir-mcp
     environment:
@@ -85,7 +88,7 @@ services:
       - "${NGINX_PORT:-80}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    # Not mcp: without it only /mcp is unavailable
+    # Not mcp, which is opt-in: without it only /mcp is unavailable
     depends_on:
       - backend
       - frontend
