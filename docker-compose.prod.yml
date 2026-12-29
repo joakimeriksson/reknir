@@ -85,10 +85,10 @@ services:
       - "${NGINX_PORT:-80}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    # Not mcp: without it only /mcp is unavailable
     depends_on:
       - backend
       - frontend
-      - mcp
     restart: unless-stopped
     networks:
       - reknir-internal
