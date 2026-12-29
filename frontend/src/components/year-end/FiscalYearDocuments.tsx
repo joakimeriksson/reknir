@@ -21,13 +21,18 @@ const kindLabel = (role: AttachmentRole) => KINDS.find((k) => k.value === role)?
 
 const MAX_MB = 30
 
+// The server's times are UTC without a time zone
+const savedOn = (createdAt: string) =>
+  new Date(createdAt + (createdAt.endsWith('Z') ? '' : 'Z')).toLocaleDateString('sv-SE')
+
 // Render with key={fiscalYear.id}, so that nothing from the previous year is left on screen.
 export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: FiscalYear }) {
   const { user } = useAuth()
   const { showToast } = useToast()
   const [documents, setDocuments] = useState<EntityAttachment[] | null>(null)
   const [failed, setFailed] = useState(false)
-  const [kind, setKind] = useState<AttachmentRole>(AttachmentRole.ANNUAL_REPORT)
+  // Nothing is preselected: on a closed year only an administrator can remove a document saved as the wrong type
+  const [kind, setKind] = useState<AttachmentRole | ''>('')
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<EntityAttachment | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -75,6 +80,7 @@ export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: Fiscal
   const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? [])
     event.target.value = ''
+    if (!kind) return
     setBusy(true)
     let saved = 0
     for (const file of files) {
@@ -165,7 +171,7 @@ export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: Fiscal
                 >
                   {doc.original_filename}
                 </button>
-                <span className="text-xs text-gray-500">Sparat {doc.created_at.slice(0, 10)}</span>
+                <span className="text-xs text-gray-500">Sparat {savedOn(doc.created_at)}</span>
               </div>
               <Chip>{kindLabel(doc.role)}</Chip>
               <button
@@ -201,6 +207,9 @@ export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: Fiscal
             onChange={(e) => setKind(e.target.value as AttachmentRole)}
             className="mt-1 block rounded-md border border-gray-300 px-3 py-2"
           >
+            <option value="" disabled>
+              Välj typ
+            </option>
             {KINDS.map((k) => (
               <option key={k.value} value={k.value}>
                 {k.label}
@@ -209,7 +218,7 @@ export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: Fiscal
           </select>
         </label>
         <label
-          className={`btn btn-secondary inline-flex cursor-pointer items-center focus-within:ring-2 focus-within:ring-primary-500 ${busy ? 'opacity-50' : ''}`}
+          className={`btn btn-secondary inline-flex cursor-pointer items-center focus-within:ring-2 focus-within:ring-primary-500 ${busy || !kind ? 'opacity-50' : ''}`}
         >
           <Upload className="mr-2 h-4 w-4" aria-hidden="true" />
           {busy ? 'Sparar…' : 'Ladda upp'}
@@ -218,7 +227,7 @@ export default function FiscalYearDocuments({ fiscalYear }: { fiscalYear: Fiscal
             className="sr-only"
             accept=".pdf,.jpg,.jpeg,.png,.gif"
             multiple
-            disabled={busy}
+            disabled={busy || !kind}
             onChange={upload}
           />
         </label>

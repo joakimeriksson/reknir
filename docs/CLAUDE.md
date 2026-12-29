@@ -646,7 +646,8 @@ momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 151
 - Dokument per räkenskapsår (`fiscal_year_documents.py`): undertecknad årsredovisning, inkomstdeklaration, årsbesked,
   protokoll och övrigt. De är bilagor länkade till året (`EntityType.FISCAL_YEAR`), och länkens roll är typen. De kan
   läggas till även när året är stängt. Från ett stängt år kan bara en administratör ta bort dem. Båda loggas i
-  behandlingshistoriken, och ett år med dokument kan inte raderas.
+  behandlingshistoriken på räkenskapsåret, och ett år med dokument eller verifikationer kan inte raderas. Innehållet
+  kontrolleras vid uppladdning, så en tom eller oläslig fil vägras.
 - Stängda år är skrivskyddade. Verifikationer, konton och SIE4-import vägras. När bokslutet hanterar ett år
   ändras `is_closed` bara genom bokslutet, och ett år med slutfört bokslut kan inte tas bort.
 

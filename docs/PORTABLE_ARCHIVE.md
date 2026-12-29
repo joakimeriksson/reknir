@@ -22,6 +22,9 @@ Differences from the original proposal, as built:
 - period locks, gap explanations, reversal links and the audit log (behandlingshistorik)
   are part of the archive since October 2026 (`period_locks.json`, `gap_explanations.json`,
   `audit_log.jsonl` per company, `instance/audit_log.jsonl` for instance-wide entries);
+- attachments can be linked to a fiscal year (`entity_type` `fiscal_year`, with the roles
+  `annual_report`, `tax_return`, `year_end_statement` and `meeting_minutes`). A Reknir older than
+  migration 038 refuses an archive with such a link ("unknown entity type fiscal_year"): upgrade it first;
 - the year-end closing data has been part of the archive since December 2026:
   - the company form (`company_form` in `company.json`)
   - the fixed asset register with the depreciation booked per year (`fixed_assets.json`)

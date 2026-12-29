@@ -27,6 +27,14 @@ DOCUMENT_KINDS = {
     AttachmentRole.SUPPORTING: "Övrigt",
 }
 
+# How each allowed kind of file begins
+SIGNATURES = {
+    b"%PDF-": "application/pdf",
+    b"\xff\xd8\xff": "image/jpeg",
+    b"\x89PNG": "image/png",
+    b"GIF8": "image/gif",
+}
+
 
 async def _get_year(fiscal_year_id: int, user: User, db: Session) -> FiscalYear:
     fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id).first()
@@ -34,6 +42,36 @@ async def _get_year(fiscal_year_id: int, user: User, db: Session) -> FiscalYear:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Räkenskapsåret finns inte")
     await verify_company_access(fiscal_year.company_id, user, db)
     return fiscal_year
+
+
+def _lock_year(db: Session, fiscal_year_id: int) -> FiscalYear:
+    """Read the year again and hold it until the commit, so that it is not deleted or closed meanwhile
+    and two uploads of the same file wait for each other. FOR NO KEY UPDATE lets bookkeeping go on."""
+    fiscal_year = (
+        db.query(FiscalYear)
+        .filter(FiscalYear.id == fiscal_year_id)
+        .populate_existing()
+        .with_for_update(key_share=True)
+        .first()
+    )
+    if not fiscal_year:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Räkenskapsåret finns inte")
+    return fiscal_year
+
+
+async def _content_type(file: UploadFile) -> str:
+    """The MIME type from the content. On a closed year a user cannot remove a file that turns out to be unreadable."""
+    start = await file.read(1024)
+    await file.seek(0)
+    if not start:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Filen är tom")
+    for signature, mime_type in SIGNATURES.items():
+        # A PDF may have a few other bytes before it begins
+        if start.startswith(signature) or (mime_type == "application/pdf" and signature in start):
+            return mime_type
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail="Filen går inte att läsa som PDF, JPG, PNG eller GIF"
+    )
 
 
 def _links(db: Session, fiscal_year_id: int):
@@ -78,14 +116,16 @@ async def add_document(
     current_user: User = Depends(get_current_active_user),
 ):
     """Upload a document to a fiscal year. Works for closed years too."""
-    fiscal_year = await _get_year(fiscal_year_id, current_user, db)
+    await _get_year(fiscal_year_id, current_user, db)
     if kind not in DOCUMENT_KINDS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Okänd dokumenttyp")
 
-    mime_type = attachment_service.validate_upload(file)
+    attachment_service.validate_upload(file)
+    mime_type = await _content_type(file)
     storage_filename = attachment_service.generate_storage_filename(file.filename)
-    size_bytes, checksum = await attachment_service.save_file(file, storage_filename)
     try:
+        size_bytes, checksum = await attachment_service.save_file(file, storage_filename)
+        fiscal_year = _lock_year(db, fiscal_year_id)
         if _links(db, fiscal_year_id).filter(Attachment.checksum_sha256 == checksum).first():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -111,8 +151,8 @@ async def add_document(
         audit_service.note(
             db,
             company_id=fiscal_year.company_id,
-            table_name="attachment_links",
-            record_id=link.id,
+            table_name="fiscal_years",
+            record_id=fiscal_year.id,
             summary=f"Dokument tillagt för {fiscal_year.label}: {DOCUMENT_KINDS[kind]} ({attachment.original_filename})",
         )
         db.commit()
@@ -131,7 +171,8 @@ async def remove_document(
     current_user: User = Depends(get_current_active_user),
 ):
     """Take a document off a fiscal year. The file itself stays among the company's attachments."""
-    fiscal_year = await _get_year(fiscal_year_id, current_user, db)
+    await _get_year(fiscal_year_id, current_user, db)
+    fiscal_year = _lock_year(db, fiscal_year_id)
     if fiscal_year.is_closed and not current_user.is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -144,8 +185,8 @@ async def remove_document(
     audit_service.note(
         db,
         company_id=fiscal_year.company_id,
-        table_name="attachment_links",
-        record_id=link.id,
+        table_name="fiscal_years",
+        record_id=fiscal_year.id,
         summary=(
             f"Dokument borttaget från {fiscal_year.label}: "
             f"{DOCUMENT_KINDS.get(link.role, 'Övrigt')} ({attachment.original_filename})"

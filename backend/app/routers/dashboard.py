@@ -226,8 +226,16 @@ async def get_dashboard_overview(
 
     # === LIQUIDITY ===
 
-    # Get bank account (1930)
-    bank_account = db.query(Account).filter(Account.company_id == company_id, Account.account_number == 1930).first()
+    # Get bank account (1930). Every fiscal year has its own row for the account.
+    bank_account = (
+        db.query(Account)
+        .filter(
+            Account.company_id == company_id,
+            Account.fiscal_year_id == fiscal_year.id,
+            Account.account_number == 1930,
+        )
+        .first()
+    )
 
     liquidity = float(bank_account.balance) if bank_account else 0.0
 
