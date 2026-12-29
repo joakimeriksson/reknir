@@ -4,7 +4,7 @@
 2. It sends the person to Reknir, who logs in as usual and chooses companies and level (``check_request``, ``allow``).
 3. The program exchanges a one-time code for tokens (``exchange_code``, ``refresh``).
 
-What comes out is an ordinary service account, so the level, the list under Användare and
+An administrator has to turn this on first (``turn``). What comes out is an ordinary service account, so the level, the list under Användare and
 the way to stop it are the same as for a key. The token is made for one place, Reknir's MCP
 server, which is a way in to the same REST API as a key opens.
 """
@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models.ai_assistant import AISettings
 from app.models.company import Company
 from app.models.oauth import OAuthClient, OAuthGrant, OAuthToken
 from app.models.user import CompanyUser, User
@@ -60,6 +61,27 @@ class OAuthError(Exception):
 
 def _hash(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def _settings(db: Session) -> AISettings | None:
+    return db.query(AISettings).filter(AISettings.id == 1).first()
+
+
+def is_on(db: Session) -> bool:
+    """Off until an administrator turns it on, since anyone can register a program and send a link to the page
+    where it is let in."""
+    row = _settings(db)
+    return bool(row and row.programs_may_sign_in)
+
+
+def turn(db: Session, on: bool, person: User) -> None:
+    """Programs that are let in already stop while it is off, and work again when it is turned on."""
+    row = _settings(db)
+    if row is None:
+        row = AISettings(id=1)
+        db.add(row)
+    row.programs_may_sign_in, row.updated_by = on, person.id
+    db.commit()
 
 
 def issuer() -> str | None:
@@ -370,6 +392,8 @@ def _new_access_token(db: Session, grant: OAuthGrant) -> dict:
 
 def find_by_access_token(db: Session, access_token: str) -> User | None:
     """The service account of a program that has signed in."""
+    if not is_on(db):
+        return None
     token = (
         db.query(OAuthToken)
         .filter(

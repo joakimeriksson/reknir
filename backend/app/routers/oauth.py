@@ -20,6 +20,8 @@ from app.schemas.oauth import (
     ClientRegistration,
     Connection,
     ConnectionRequest,
+    SignInSettings,
+    SignInSwitch,
 )
 from app.services import oauth_service
 from app.services.oauth_service import LOOPBACK, SCOPE, OAuthError
@@ -29,7 +31,12 @@ router = APIRouter(tags=["oauth"])
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-def _issuer() -> str:
+def _issuer(db: Session = Depends(get_db)) -> str:
+    if not oauth_service.is_on(db):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Inloggningen för AI-program är avstängd. En administratör slår på den under Användare.",
+        )
     base = oauth_service.issuer()
     if base is None:
         raise HTTPException(
@@ -156,6 +163,19 @@ def _may_connect(person: User = Depends(get_current_active_user)) -> User:
             detail="Bara en administratör kan ansluta ett AI-program till Reknir.",
         )
     return person
+
+
+@router.get("/api/oauth/settings", response_model=SignInSettings)
+def get_sign_in_settings(person: User = Depends(_may_connect), db: Session = Depends(get_db)):
+    """Admin: Whether AI programs may sign in."""
+    return SignInSettings(enabled=oauth_service.is_on(db), possible=oauth_service.issuer() is not None)
+
+
+@router.put("/api/oauth/settings", response_model=SignInSettings)
+def update_sign_in_settings(switch: SignInSwitch, person: User = Depends(_may_connect), db: Session = Depends(get_db)):
+    """Admin: Turn it on or off. Off also stops the programs that have signed in. Keys are not affected."""
+    oauth_service.turn(db, switch.enabled, person)
+    return get_sign_in_settings(person, db)
 
 
 @router.get("/api/oauth/authorize", response_model=ConnectionRequest)

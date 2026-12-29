@@ -16,6 +16,7 @@ import type {
   Company,
   ConnectionLevel,
   ConnectionRequest,
+  SignInSettings,
   FiscalYear,
   FixedAssetDetail,
   FixedAssetDisposeInput,
@@ -501,6 +502,8 @@ export const uploadLinkApi = {
 
 // AI programs that sign in to Reknir. The query is the one the program sent the person here with.
 export const oauthApi = {
+  settings: () => api.get<SignInSettings>('/oauth/settings'),
+  turn: (enabled: boolean) => api.put<SignInSettings>('/oauth/settings', { enabled }),
   get: (query: Record<string, string>) => api.get<ConnectionRequest>('/oauth/authorize', { params: query }),
   decide: (data: Record<string, unknown> & { allow: boolean; company_ids: number[]; access_level: ConnectionLevel }) =>
     api.post<{ redirect_to: string }>('/oauth/authorize', data),

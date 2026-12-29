@@ -1,13 +1,13 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, false
 from sqlalchemy.orm import relationship
 
 from app.database import Base
 
 
 class AISettings(Base):
-    """Single-row table for AI assistant configuration."""
+    """Single-row table with the settings for AI: the assistant in Reknir, and programs from outside."""
 
     __tablename__ = "ai_settings"
 
@@ -16,6 +16,8 @@ class AISettings(Base):
     ollama_url = Column(String(500), default="http://host.docker.internal:11434", nullable=False)
     ollama_model = Column(String(200), default="llama3.1:8b", nullable=False)
     system_prompt = Column(Text, nullable=True)
+    # Whether programs such as ChatGPT may ask to be let in, see oauth_service. Keys work either way
+    programs_may_sign_in = Column(Boolean, default=False, server_default=false(), nullable=False)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
     updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 

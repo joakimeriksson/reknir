@@ -1504,6 +1504,12 @@ export interface Proposal extends ProposalListItem {
 }
 
 // AI programs that sign in to Reknir
+export interface SignInSettings {
+  enabled: boolean
+  /** False when Reknir has no address with https */
+  possible: boolean
+}
+
 export type ConnectionLevel = 'read' | 'propose'
 
 export interface ConnectionRequest {

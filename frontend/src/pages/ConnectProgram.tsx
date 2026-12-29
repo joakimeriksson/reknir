@@ -59,8 +59,9 @@ export default function ConnectProgram() {
       .catch((err) => setRefused(getErrorMessage(err, 'Reknir svarar inte. Försök igen om en stund.')))
   }, [query])
 
-  // Until the person has chosen: what the program may do today, or the only company there is
-  const companyIds = chosenCompanies ?? request?.current?.company_ids ?? (companies.length === 1 ? [companies[0].id] : [])
+  // Until the person has chosen: what the program may do today. The first time no company is chosen, not even the only
+  // one, so that nobody lets a program in with a single click on a link
+  const companyIds = chosenCompanies ?? request?.current?.company_ids ?? []
   const level = chosenLevel ?? (request?.current?.access_level === 'read' ? 'read' : 'propose')
 
   const decide = async (allow: boolean) => {

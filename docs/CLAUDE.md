@@ -486,7 +486,8 @@ verktyg, guider och tester.
 **Inloggning för AI-program (`services/oauth_service.py`, `routers/oauth.py`, sidan `/oauth/authorize`):**
 OAuth 2.1 enligt MCP-standarden, för program som inte tar emot en nyckel (ChatGPT på webben, Gemini-appen). En
 administratör väljer företag och nivå, och då skapas ett vanligt bot-konto (`users.oauth_host` är satt). Nivån kan aldrig
-bli `full`. Fungerar bara när `APP_URL` är `https` eller `localhost`. Se `docs/AUTH_SETUP.md`.
+bli `full`. Avstängt tills en administratör slår på det under Användare (`ai_settings.programs_may_sign_in`), och
+fungerar bara när `APP_URL` är `https` eller `localhost`. Se `docs/AUTH_SETUP.md`.
 
 **Förslag (`services/proposal_service.py`, `/api/proposals`, sidan `/proposals`):**
 En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. Inget bokförs före godkännandet.

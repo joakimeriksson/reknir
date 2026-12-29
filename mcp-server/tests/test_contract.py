@@ -296,6 +296,10 @@ def test_a_program_signs_in_instead_of_using_a_key(world):
     """The SDK's own client finds the login by itself, and refuses anything the standard does not allow."""
     person = world["books"].http
     asked = {}
+    way_in = f"{WEB}/.well-known/oauth-protected-resource/mcp"
+    assert httpx2.get(way_in).status_code == 404  # off until an administrator turns it on
+    assert person.put("/api/oauth/settings", json={"enabled": True}).status_code == 200
+    assert httpx2.get(way_in).status_code == 200
 
     async def in_the_browser(url):
         async with httpx2.AsyncClient() as browser:

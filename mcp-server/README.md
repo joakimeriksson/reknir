@@ -48,8 +48,10 @@ Guiderna finns också som färdiga prompter i program som stödjer det.
 | | Logga in (OAuth) | Nyckel |
 |---|---|---|
 | Så går det till | Programmet öppnar en sida i Reknir. Du loggar in som vanligt, väljer företag och behörighet och trycker på **Tillåt** | Du skapar en nyckel i Reknir och klistrar in den i programmet |
-| Kräver | Att `APP_URL` är en adress med `https` | Ingenting särskilt |
+| Kräver | Att en administratör har slagit på det, och att `APP_URL` är en adress med `https` | Ingenting särskilt |
 | Passar | De flesta. ChatGPT på webben och Gemini-appen kan bara ansluta så | Egna skript, program utan inloggning och Reknir utan `https` |
+
+**Inloggningen är avstängd från början.** Slå på **Låt AI-program logga in** under **Användare**. Stänger du av den igen slutar programmen som har loggat in att fungera direkt, tills du slår på den på nytt. Nycklar påverkas inte.
 
 Du loggar in med ditt konto i Reknir. Det har inget med ditt konto hos OpenAI, Google eller Anthropic att göra, och de får aldrig se lösenordet.
 
@@ -212,7 +214,7 @@ En fil som du lägger i chatten kommer inte till Reknir av sig själv. Be AI:n o
 | Svar | Orsak |
 |---|---|
 | 401 | Programmet är inte inloggat, eller så är nyckeln felskriven eller spärrad |
-| Programmet hittar ingen inloggning | `APP_URL` är inte en adress med `https`, eller så stoppar en brandvägg eller ett robotskydd framför Reknir AI-tjänsten |
+| Programmet hittar ingen inloggning | Den är inte påslagen under **Användare**, `APP_URL` är inte en adress med `https`, eller så stoppar en brandvägg eller ett robotskydd framför Reknir AI-tjänsten |
 | "Reknir känner inte igen programmet" | Reknir har återställts från en äldre backup, eller så väntade du mer än 30 dagar med att logga in. Ta bort Reknir i programmet och lägg till det på nytt |
 | "Adressen ska vara …" | Du har lagt in en annan adress i programmet än den som Reknir har i `APP_URL` |
 | 421 `Invalid Host header` | Adressen är inte den i `APP_URL`. Lägg till den i `MCP_ALLOWED_HOSTS`, till exempel `192.168.1.100,reknir.local` |

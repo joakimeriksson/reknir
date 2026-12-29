@@ -318,6 +318,10 @@ An administrator creates it under **Användare** and picks its companies and its
 ChatGPT, Gemini and others can connect without a key. It is OAuth 2.1 as the MCP standard describes it, with Reknir
 as both the authorization server and the resource (`services/oauth_service.py`, `routers/oauth.py`).
 
+It is off until an administrator turns on **Låt AI-program logga in** under **Användare**
+(`ai_settings.programs_may_sign_in`, `GET`/`PUT /api/oauth/settings`). While it is off the endpoints answer 404, and
+programs that have signed in stop until it is turned on again. Keys are not affected.
+
 1. The MCP server answers 401 and points to `/.well-known/oauth-protected-resource/mcp`, which points to
    `/.well-known/oauth-authorization-server`.
 2. The program registers itself at `POST /api/oauth/register`. Anyone can, and it gives no access.
@@ -333,6 +337,8 @@ as both the authorization server and the resource (`services/oauth_service.py`, 
 | Refresh token (`rknf_...`) | 90 days since it was last used |
 | A registration that nobody has allowed | 30 days, at most 500 of them |
 
+- No company is chosen in advance the first time a program connects, so that a link someone sent cannot be allowed with
+  a single click.
 - It works only when `APP_URL` is `https`, or `http` on `localhost`. Otherwise the endpoints answer 404 and programs
   need a key.
 - A refresh token is replaced each time it is used, and the old one works for another minute in case the answer got

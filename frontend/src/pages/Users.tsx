@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Users as UsersIcon, Plus, Building2, Trash2, Bot, RefreshCw, Copy, Eye, EyeOff, KeyRound, UserX, UserCheck } from 'lucide-react'
-import api from '../services/api'
+import api, { oauthApi } from '../services/api'
 import { getErrorMessage } from '../utils/errors'
 import { useToast } from '@/contexts/ToastContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { authService } from '../services/authService'
 import type { PasswordResetLink } from '../types/auth'
+import type { SignInSettings } from '../types'
 
 interface User {
   id: number
@@ -76,6 +77,7 @@ export default function Users() {
 
   // Service account states
   const [serviceAccounts, setServiceAccounts] = useState<ServiceAccount[]>([])
+  const [signIn, setSignIn] = useState<SignInSettings | null>(null)
   const [showCreateBotModal, setShowCreateBotModal] = useState(false)
   const [newBotName, setNewBotName] = useState('')
   const [newBotLevel, setNewBotLevel] = useState<AccessLevel>('read')
@@ -90,6 +92,7 @@ export default function Users() {
     loadUsers()
     loadCompanies()
     loadServiceAccounts()
+    loadSignIn()
   }, [])
 
   const loadUsers = async () => {
@@ -127,6 +130,28 @@ export default function Users() {
       setServiceAccounts(response.data)
     } catch (error) {
       console.error('Failed to load service accounts:', error)
+    }
+  }
+
+  const loadSignIn = async () => {
+    try {
+      setSignIn((await oauthApi.settings()).data)
+    } catch (error) {
+      console.error('Failed to load the sign-in settings:', error)
+    }
+  }
+
+  const stoppedBySwitch = (sa: ServiceAccount) => sa.is_active && !!sa.oauth_host && signIn?.enabled === false
+
+  const handleTurnSignIn = async (enabled: boolean) => {
+    const connected = serviceAccounts.filter((sa) => sa.oauth_host && sa.is_active).map((sa) => sa.full_name)
+    if (!enabled && connected.length > 0 && !confirm(
+      `${connected.join(', ')} slutar fungera tills du slår på inloggningen igen. Vill du stänga av den?`,
+    )) return
+    try {
+      setSignIn((await oauthApi.turn(enabled)).data)
+    } catch (error) {
+      showToast(getErrorMessage(error, 'Kunde inte ändra inloggningen för AI-program'), 'error')
     }
   }
 
@@ -424,6 +449,40 @@ export default function Users() {
         </button>
       </div>
 
+      {signIn && (
+        <div className="bg-white rounded-lg shadow p-5 flex items-center justify-between gap-6">
+          <div>
+            <h3 id="sign-in-switch" className="font-semibold text-gray-900">Låt AI-program logga in</h3>
+            <p className="text-sm text-gray-500 mt-1">
+              Behövs för program som inte tar emot en nyckel, som ChatGPT och Gemini. En administratör väljer vilka
+              företag varje program får nå och vad det får göra. Nycklar fungerar även när det här är avstängt.
+            </p>
+            {!signIn.possible && (
+              <p className="text-sm text-amber-700 mt-2">
+                Fungerar bara när Reknir har en adress med https. Den anges som APP_URL på servern.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={signIn.enabled}
+            aria-labelledby="sign-in-switch"
+            onClick={() => handleTurnSignIn(!signIn.enabled)}
+            disabled={!signIn.possible && !signIn.enabled}
+            className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors flex-shrink-0 disabled:opacity-50 ${
+              signIn.enabled ? 'bg-primary-600' : 'bg-gray-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                signIn.enabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white rounded-lg shadow overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
@@ -491,10 +550,10 @@ export default function Users() {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span
                       className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                        sa.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                        sa.is_active && !stoppedBySwitch(sa) ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                       }`}
                     >
-                      {sa.is_active ? 'Aktiv' : 'Inaktiv'}
+                      {stoppedBySwitch(sa) ? 'Inloggning avstängd' : sa.is_active ? 'Aktiv' : 'Inaktiv'}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">

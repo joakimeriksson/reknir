@@ -50,5 +50,15 @@ class ConnectionRequest(BaseModel):
     current: Connection | None
 
 
+class SignInSwitch(BaseModel):
+    enabled: bool
+
+
+class SignInSettings(SignInSwitch):
+    """Whether AI programs may ask to be let in"""
+
+    possible: bool = Field(..., description="False when APP_URL is not an address with https.")
+
+
 class AuthorizeResult(BaseModel):
     redirect_to: str

@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from app.config import settings
+from app.models.ai_assistant import AISettings
 from app.models.compliance import AuditLog
 from app.models.oauth import OAuthClient, OAuthGrant, OAuthToken
-from app.models.user import User
+from app.models.user import CompanyUser, User
 from app.services import oauth_service
+from app.services.auth_service import generate_api_key, hash_api_key
 
 BASE = "https://bok.example.com"
 CALLBACK = "https://chatgpt.com/connector/oauth/abc"
@@ -71,8 +73,10 @@ class Program:
 
 
 @pytest.fixture(autouse=True)
-def app_url(monkeypatch):
+def turned_on(monkeypatch, db_session):
     monkeypatch.setattr(settings, "app_url", BASE + "/")
+    db_session.add(AISettings(id=1, programs_may_sign_in=True))
+    db_session.commit()
 
 
 @pytest.fixture
@@ -117,6 +121,59 @@ def test_nobody_signs_in_without_https(client, program, monkeypatch, url):
     assert client.get("/.well-known/oauth-authorization-server").status_code == 404
     assert client.post("/api/oauth/register", json={"redirect_uris": [CALLBACK]}).status_code == 404
     assert known.look().status_code == 404 and known.token().status_code == 404
+
+
+def test_nobody_signs_in_until_it_is_turned_on(client, db_session, admin_auth_headers):
+    db_session.query(AISettings).delete()
+    db_session.commit()
+    url = "/api/oauth/settings"
+    assert client.get(url, headers=admin_auth_headers).json() == {"enabled": False, "possible": True}
+    assert client.get("/.well-known/oauth-protected-resource/mcp").status_code == 404
+    assert client.get("/.well-known/oauth-authorization-server").status_code == 404
+    assert client.post("/api/oauth/register", json={"redirect_uris": [CALLBACK]}).status_code == 404
+    assert client.put(url, json={"enabled": True}, headers=admin_auth_headers).json()["enabled"] is True
+    assert client.get("/.well-known/oauth-authorization-server").status_code == 200
+
+
+def test_turning_it_off_stops_programs_until_it_is_on_again(
+    client, program, test_company, db_session, admin_auth_headers, reads
+):
+    app = program()
+    code, tokens = app.code(test_company.id), app.connect(test_company.id)
+    key = generate_api_key()
+    db_session.add(
+        User(
+            email="skript@service.local",
+            hashed_password="x",
+            full_name="Skript",
+            is_service_account=True,
+            api_key_hash=hash_api_key(key),
+            company_access=[CompanyUser(company_id=test_company.id)],
+        )
+    )
+    db_session.commit()
+
+    def turn(on):
+        response = client.put("/api/oauth/settings", json={"enabled": on}, headers=admin_auth_headers)
+        assert response.status_code == 200, response.text
+
+    turn(False)
+    assert reads(tokens) == 401 and app.refresh(tokens["refresh_token"]).status_code == 404
+    assert app.exchange(code).status_code == 404
+    assert app.look().status_code == 404 and "avstängd" in app.look().json()["detail"]
+    assert reads({"access_token": key}) == 200  # a key is something else
+    turn(True)
+    assert reads(tokens) == 200 and app.refresh(tokens["refresh_token"]).status_code == 200
+
+
+def test_only_an_administrator_turns_it_on(client, program, test_company, auth_headers):
+    tokens = program().connect(test_company.id)
+    for headers in ({}, auth_headers, {"Authorization": f"Bearer {tokens['access_token']}"}):
+        for response in (
+            client.get("/api/oauth/settings", headers=headers),
+            client.put("/api/oauth/settings", json={"enabled": True}, headers=headers),
+        ):
+            assert response.status_code == (403 if headers else 401), response.text
 
 
 def test_this_computer_needs_no_https(client, monkeypatch):
