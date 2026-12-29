@@ -44,16 +44,37 @@ def _get_schedule() -> dict | None:
         db.close()
 
 
-def _update_after_backup(next_at: datetime):
-    """Update last_backup_at and next_backup_at after a successful backup."""
+def _claim_backup(seen: datetime | None, next_at: datetime) -> bool:
+    """Take on the backup that is due, and move the schedule on to the next one.
+
+    Every server process runs the scheduler, but only the process that made a change
+    in the settings is told about it. The database decides: the first process to move
+    the schedule from what it has ``seen`` gets True. For the others the schedule has
+    already moved, or was changed or turned off, and they read it again.
+    """
     db = SessionLocal()
     try:
-        row = db.query(BackupSchedule).filter(BackupSchedule.id == 1).first()
-        if row:
-            row.last_backup_at = datetime.now(UTC)
-            row.next_backup_at = next_at
-            row.updated_at = datetime.now(UTC)
-            db.commit()
+        claimed = (
+            db.query(BackupSchedule)
+            .filter(
+                BackupSchedule.id == 1,
+                BackupSchedule.enabled.is_(True),
+                BackupSchedule.next_backup_at.is_not_distinct_from(seen),
+            )
+            .update({"next_backup_at": next_at, "updated_at": datetime.now(UTC)}, synchronize_session=False)
+        )
+        db.commit()
+        return claimed == 1
+    finally:
+        db.close()
+
+
+def _note_backup_done():
+    """Update last_backup_at after a successful backup."""
+    db = SessionLocal()
+    try:
+        db.query(BackupSchedule).filter(BackupSchedule.id == 1).update({"last_backup_at": datetime.now(UTC)})
+        db.commit()
     finally:
         db.close()
 
@@ -76,9 +97,10 @@ def _compute_next_backup(interval: timedelta, preferred: time) -> datetime:
 
 
 def _run_backup(max_backups: int):
-    """Synchronous: create backup and enforce retention."""
+    """Synchronous: create backup, note when it was made and enforce retention."""
     try:
         backup_service.create_backup()
+        _note_backup_done()
         backup_service.enforce_retention(max_backups)
         logger.info("Scheduled backup completed successfully")
     except Exception:
@@ -124,17 +146,17 @@ async def backup_scheduler_loop():
                     _reconfigure_event.clear()
                     continue
                 except TimeoutError:
-                    # Timeout reached — time to run the backup
-                    pass
+                    # Timeout reached — time to run the backup, unless the clock was set back meanwhile
+                    if datetime.now(UTC) < next_at:
+                        continue
+
+            preferred = schedule.get("preferred_time") or time(3, 0)
+            if not _claim_backup(schedule["next_backup_at"], _compute_next_backup(interval, preferred)):
+                continue
 
             # Run backup in executor (blocking subprocess)
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, _run_backup, schedule["max_backups"])
-
-            # Update timestamps
-            preferred = schedule.get("preferred_time") or time(3, 0)
-            new_next = _compute_next_backup(interval, preferred)
-            _update_after_backup(new_next)
 
         except asyncio.CancelledError:
             logger.info("Backup scheduler shutting down")

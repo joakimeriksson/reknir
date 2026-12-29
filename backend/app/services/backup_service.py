@@ -22,6 +22,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from app import __version__
 from app.config import settings
@@ -47,11 +48,29 @@ def is_backup_filename(filename: str) -> bool:
 
 
 def _all_archives() -> list[Path]:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     found: list[Path] = []
     for pattern in BACKUP_PATTERNS:
         found.extend(BACKUP_DIR.glob(pattern))
     return sorted(found)
+
+
+def _check_backup_dir() -> None:
+    """Create the backup folder if needed, and say what is wrong if the server may not write there."""
+    try:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=BACKUP_DIR):
+            pass
+    except OSError as exc:
+        raise RuntimeError(
+            f"Reknir kan inte skriva i backupmappen {BACKUP_DIR} ({exc.strerror}). "
+            "Hur mapparna ställs in står i docs/DEPLOYMENT.md."
+        ) from exc
+
+
+def _partial_path(archive_path: Path) -> Path:
+    """Where an archive is written until it is complete. Unique, so that two backups started in the same
+    second never write to the same file."""
+    return archive_path.with_name(f"{archive_path.name}.{uuid4().hex[:8]}.partial")
 
 
 def _parse_database_url(url: str) -> dict:
@@ -125,12 +144,12 @@ def create_backup() -> Path:
         Path to the created backup archive.
 
     Raises:
-        RuntimeError: If pg_dump fails.
+        RuntimeError: If pg_dump fails or the backup folder cannot be written to.
     """
     now = datetime.now(UTC)
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    _check_backup_dir()
     archive_path = BACKUP_DIR / f"reknir_backup_{now.strftime('%Y-%m-%d_%H.%M.%S')}.tar.gz"
-    partial_path = archive_path.with_name(archive_path.name + ".partial")
+    partial_path = _partial_path(archive_path)
 
     with tempfile.TemporaryDirectory(prefix="reknir_backup_") as tmp_dir:
         dump_path = Path(tmp_dir) / "database_dump"
@@ -223,9 +242,9 @@ def create_json_backup(include_ai: bool = True) -> Path:
 
     now = datetime.now(UTC)
     timestamp_label = now.strftime("%Y-%m-%d_%H.%M.%S")
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    _check_backup_dir()
     archive_path = BACKUP_DIR / f"reknir_backup_{timestamp_label}.zip"
-    partial_path = archive_path.with_suffix(".zip.partial")
+    partial_path = _partial_path(archive_path)
 
     db = SessionLocal()
     try:
