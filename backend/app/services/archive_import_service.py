@@ -22,6 +22,7 @@ import logging
 import shutil
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time
 from pathlib import Path
@@ -64,7 +65,7 @@ from app.models.year_end_closing import (
 from app.schemas import archive as fmt
 from app.services import audit_service
 from app.services.archive_export_service import AI_UPLOADS_SUBDIR, ATTACHMENTS_SUBDIR, LOGOS_SUBDIR
-from app.services.sie4_service import export_sie4
+from app.services.sie4_service import decode_sie, export_sie4, to_pc8
 
 logger = logging.getLogger(__name__)
 
@@ -124,10 +125,15 @@ def _safe_member(name: str) -> None:
         raise ArchiveError(f"Archive contains unsafe path: {name}")
 
 
-def _read_text(zf: zipfile.ZipFile, name: str, required: bool = True) -> str | None:
+def _read_text(
+    zf: zipfile.ZipFile,
+    name: str,
+    required: bool = True,
+    decode: Callable[[bytes], str] = lambda data: data.decode("utf-8"),
+) -> str | None:
     try:
         with zf.open(name) as f:
-            return f.read().decode("utf-8")
+            return decode(f.read())
     except KeyError:
         if required:
             raise ArchiveError(f"Archive is missing {name}") from None
@@ -285,7 +291,7 @@ def _verify_open_archive(zf: zipfile.ZipFile, zip_path: Path) -> ArchiveData:
             data.chat_sessions = _parse_jsonl(zf, f"{base}/ai/chat_sessions.jsonl", fmt.ChatSessionRow, required=False)
             data.ai_uploads = _parse_jsonl(zf, f"{base}/ai/uploads.jsonl", fmt.AIUploadRow, required=False)
         for fy in data.fiscal_years:
-            sie = _read_text(zf, f"{base}/sie/{_dirname(fy.label)}.se", required=False)
+            sie = _read_text(zf, f"{base}/sie/{_dirname(fy.label)}.se", required=False, decode=decode_sie)
             if sie is not None:
                 data.sie[fy.label] = sie
 
@@ -1246,8 +1252,26 @@ def _load_company(
 # ---------------------------------------------------------------------------
 
 
-def _sie_body(text: str) -> list[str]:
-    return [line for line in text.splitlines() if line and not line.startswith(("#GEN", "#PROGRAM"))]
+def _sie_body(text: str) -> tuple[list[str], dict[str, str]]:
+    """What a SIE file says, without what depends on when and by which version it was written.
+
+    Archives from older versions have #UB for the income statement too, and no closing
+    balance for accounts that did not change. So closing balances are compared by value.
+    """
+    lines: list[str] = []
+    closing: dict[str, str] = {}
+    for line in to_pc8(text).splitlines():
+        if not line or line.startswith(("#GEN", "#PROGRAM")):
+            continue
+        if line.startswith(("#UB 0 ", "#RES 0 ")):
+            account, _, balance = line.split(" ", 2)[2].partition(" ")
+            closing[account] = balance
+            continue
+        if line.startswith("#IB 0 "):
+            account, _, balance = line.split(" ", 2)[2].partition(" ")
+            closing.setdefault(account, balance)
+        lines.append(line)
+    return lines, closing
 
 
 def cross_check_sie(db: Session, archive: ArchiveData, report: ImportReport) -> None:

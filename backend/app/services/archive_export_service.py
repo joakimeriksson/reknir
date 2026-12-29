@@ -62,7 +62,7 @@ from app.models.user import CompanyUser, User
 from app.models.verification import Verification
 from app.models.year_end_closing import YearEndClosing
 from app.schemas import archive as fmt
-from app.services.sie4_service import export_sie4
+from app.services.sie4_service import encode_sie, export_sie4
 from app.services.storage import UPLOADS_DIR
 
 logger = logging.getLogger(__name__)
@@ -111,7 +111,9 @@ class _ZipWriter:
         self.entries: list[fmt.FileEntry] = []
 
     def write_text(self, name: str, text: str) -> None:
-        data = text.encode("utf-8")
+        self.write_bytes(name, text.encode("utf-8"))
+
+    def write_bytes(self, name: str, data: bytes) -> None:
         self.zip.writestr(name, data)
         self.entries.append(fmt.FileEntry(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
 
@@ -744,7 +746,7 @@ def export_archive(
                 except Exception as e:  # pragma: no cover - defensive
                     warnings.append(f"{company.org_number}: SIE export for {fy.label} failed: {e}")
                     continue
-                writer.write_text(f"{base}/sie/{_company_dirname(fy.label)}.se", sie + "\n")
+                writer.write_bytes(f"{base}/sie/{_company_dirname(fy.label)}.se", encode_sie(sie + "\n"))
 
             warnings.extend(exp.warnings)
 

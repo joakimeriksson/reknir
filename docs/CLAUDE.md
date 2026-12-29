@@ -308,7 +308,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 
 ### 9. SIE4 Import/Export
 - Import av SIE4-filer
-- Export till SIE4-format
+- Export till SIE4-format: teckenkodning PC8 (cp437), `#UB` för balanskonton och `#RES` för resultatkonton
 - Kompatibelt med andra bokföringsprogram
 
 ### 10. Konteringsmallar (Posting Templates)

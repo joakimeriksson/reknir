@@ -3,7 +3,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -79,29 +79,7 @@ async def preview_sie4_file(
     try:
         # Read file content
         content = await file.read()
-
-        # Try different encodings (SIE files can use various encodings)
-        file_content = None
-        for encoding in ["cp437", "iso-8859-1", "windows-1252", "utf-8"]:
-            try:
-                file_content = content.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-
-        if file_content is None:
-            return SIE4PreviewResponse(
-                can_import=False,
-                fiscal_year_start=None,
-                fiscal_year_end=None,
-                fiscal_year_exists=False,
-                existing_fiscal_year_id=None,
-                will_create_fiscal_year=False,
-                accounts_count=0,
-                verifications_count=0,
-                blocking_errors=["Kunde inte avkoda SIE4-filen. Okänd teckenkodning."],
-                warnings=[],
-            )
+        file_content = sie4_service.decode_sie(content)
 
         # Preview
         preview = sie4_service.preview_sie4(db, company_id, file_content)
@@ -156,18 +134,7 @@ async def import_sie4_file(
     try:
         # Read file content
         content = await file.read()
-
-        # Try different encodings (SIE files can use various encodings)
-        file_content = None
-        for encoding in ["cp437", "iso-8859-1", "windows-1252", "utf-8"]:
-            try:
-                file_content = content.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-
-        if file_content is None:
-            raise ValueError("Could not decode SIE4 file. Unsupported encoding.")
+        file_content = sie4_service.decode_sie(content)
 
         # Import
         stats = sie4_service.import_sie4(db, company_id, file_content, fiscal_year_id)
@@ -182,7 +149,7 @@ async def import_sie4_file(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Import failed: {str(e)}") from e
 
 
-@router.get("/export/{company_id}", response_class=PlainTextResponse)
+@router.get("/export/{company_id}", response_class=Response)
 def export_sie4_file(
     company_id: int,
     fiscal_year_id: int,
@@ -193,7 +160,7 @@ def export_sie4_file(
     """
     Export company data to SIE4 format.
 
-    Returns a SIE4 formatted text file.
+    Returns a SIE4 formatted text file in code page 437, which is what "#FORMAT PC8" says.
     """
     # Verify access
     company_ids = get_user_company_ids(current_user, db)
@@ -202,9 +169,9 @@ def export_sie4_file(
 
     try:
         sie4_content = sie4_service.export_sie4(db, company_id, fiscal_year_id, include_verifications)
-        return PlainTextResponse(
-            content=sie4_content,
-            media_type="text/plain",
+        return Response(
+            content=sie4_service.encode_sie(sie4_content),
+            media_type="text/plain; charset=ibm437",
             headers={
                 "Content-Disposition": f"attachment; filename=company_{company_id}_{sie4_service.date.today().strftime('%Y%m%d')}.se"
             },
