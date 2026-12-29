@@ -70,8 +70,8 @@ export default function InvoiceDetail() {
   const handleSendInvoice = async () => {
     const isAccrualMethod = selectedCompany?.accounting_basis === 'accrual'
     const confirmMessage = isAccrualMethod
-      ? 'Skicka denna faktura? En verifikation kommer att skapas.'
-      : 'Skicka denna faktura?'
+      ? 'Färdigställ och bokför denna faktura? Den går inte att ändra efteråt. Den skickas inte till kunden, så ladda ner PDF:en och skicka den själv.'
+      : 'Färdigställ denna faktura? Den går inte att ändra efteråt och bokförs när den betalas. Den skickas inte till kunden, så ladda ner PDF:en och skicka den själv.'
 
     if (!confirm(confirmMessage)) return
 
@@ -79,12 +79,12 @@ export default function InvoiceDetail() {
       await invoiceApi.send(parseInt(invoiceId!))
       await loadInvoice()
       const successMessage = isAccrualMethod
-        ? 'Fakturan har skickats och bokförts'
-        : 'Fakturan har skickats'
+        ? 'Fakturan är färdigställd och bokförd. Ladda ner PDF:en och skicka den till kunden.'
+        : 'Fakturan är färdigställd. Ladda ner PDF:en och skicka den till kunden.'
       showToast(successMessage, 'success')
     } catch (error: any) {
       console.error('Failed to send invoice:', error)
-      showToast(`Kunde inte skicka fakturan: ${error.response?.data?.detail || error.message}`, 'error')
+      showToast(`Kunde inte färdigställa fakturan: ${error.response?.data?.detail || error.message}`, 'error')
     }
   }
 
@@ -175,7 +175,7 @@ export default function InvoiceDetail() {
   const getStatusBadge = (status: string) => {
     const badges = {
       draft: 'bg-gray-100 text-gray-800',
-      sent: 'bg-blue-100 text-blue-800',
+      issued: 'bg-blue-100 text-blue-800',
       paid: 'bg-green-100 text-green-800',
       partial: 'bg-yellow-100 text-yellow-800',
       overdue: 'bg-red-100 text-red-800',
@@ -183,7 +183,7 @@ export default function InvoiceDetail() {
     }
     const labels = {
       draft: 'Utkast',
-      sent: 'Skickad',
+      issued: 'Färdigställd',
       paid: 'Betald',
       partial: 'Delvis betald',
       overdue: 'Förfallen',
@@ -469,7 +469,7 @@ export default function InvoiceDetail() {
                   className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700"
                 >
                   <FileText className="w-4 h-4" />
-                  {selectedCompany?.accounting_basis === 'accrual' ? 'Skicka och bokför' : 'Skicka'}
+                  {selectedCompany?.accounting_basis === 'accrual' ? 'Färdigställ och bokför' : 'Färdigställ'}
                 </button>
               )}
               {invoice.status === InvoiceStatus.ISSUED && invoice.payment_status !== PaymentStatus.PAID && (
@@ -565,7 +565,7 @@ export default function InvoiceDetail() {
               </div>
               {invoice.sent_at && (
                 <div>
-                  <dt className="text-gray-500">Skickad</dt>
+                  <dt className="text-gray-500">Färdigställd</dt>
                   <dd className="text-gray-900">{formatDate(invoice.sent_at)}</dd>
                 </div>
               )}
