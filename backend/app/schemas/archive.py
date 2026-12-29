@@ -22,7 +22,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 FORMAT_NAME = "reknir-archive"
-FORMAT_VERSION = 1
+# 2: the SIE files are in code page 437 (version 1 had UTF-8), and attachments can be linked
+#    to a fiscal year. Nothing in version 1 has to be converted, so there is no upgrade step.
+FORMAT_VERSION = 2
 
 
 def _serialize_money(value: Decimal) -> str:

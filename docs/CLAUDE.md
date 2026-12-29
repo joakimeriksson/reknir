@@ -207,7 +207,7 @@ Kredit: 1510 Kundfordringar         [Belopp]
 **API Endpoints:**
 - `POST /api/invoices/` - Skapa faktura
 - `GET /api/invoices/{id}` - Hämta faktura
-- `POST /api/invoices/{id}/send` - Skicka och bokför
+- `POST /api/invoices/{id}/send` - Färdigställ och bokför (skickar inget till kunden)
 - `POST /api/invoices/{id}/mark-paid` - Markera betald
 - `GET /api/invoices/{id}/pdf` - Ladda ner PDF
 
@@ -310,7 +310,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 
 ### 9. SIE4 Import/Export
 - Import av SIE4-filer
-- Export till SIE4-format
+- Export till SIE4-format: teckenkodning PC8 (cp437), `#UB` för balanskonton och `#RES` för resultatkonton
 - Kompatibelt med andra bokföringsprogram
 
 ### 10. Konteringsmallar (Posting Templates)
@@ -720,15 +720,16 @@ Systemet använder default accounts för automatisk bokföring:
 
 ## Arbetsflöden
 
-### Workflow 1: Skicka Kundfaktura
+### Workflow 1: Färdigställ kundfaktura
 1. Skapa faktura (Draft)
 2. Lägg till fakturarader med moms
-3. Klicka "Skicka och bokför"
+3. Klicka "Färdigställ och bokför" (kontantmetoden: "Färdigställ", bokförs vid betalning)
    - Skapar verifikation
-   - Status → Sent
+   - Status → Issued
    - Debiterar kundfordringar
    - Krediterar intäkter och moms
-4. När kunden betalar: "Markera som betald"
+4. Ladda ner PDF:en och skicka den till kunden. Reknir skickar ingen e-post
+5. När kunden betalar: "Markera som betald"
    - Skapar betalningsverifikation
    - Status → Paid
    - Debiterar bankkonto 1930

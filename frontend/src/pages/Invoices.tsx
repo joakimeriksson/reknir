@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Plus, Eye, DollarSign, Send, FileText } from 'lucide-react'
+import { Download, Plus, Eye, DollarSign, FileText } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api, { invoiceApi, supplierInvoiceApi, customerApi, supplierApi, accountApi } from '@/services/api'
 import DraggableModal from '@/components/DraggableModal'
@@ -202,10 +202,14 @@ export default function Invoices() {
     try {
       await invoiceApi.send(confirmSendInvoice.id)
       await loadInvoices()
+      showToast(
+        `Faktura ${confirmSendInvoice.invoice_number} är färdigställd${selectedCompany?.accounting_basis === 'accrual' ? ' och bokförd' : ''}. Ladda ner PDF:en och skicka den till kunden.`,
+        'success'
+      )
       setConfirmSendInvoice(null)
     } catch (error) {
       console.error('Failed to send invoice:', error)
-      showToast('Kunde inte skicka fakturan', 'error')
+      showToast('Kunde inte färdigställa fakturan', 'error')
     } finally {
       setSendingInvoice(false)
     }
@@ -315,7 +319,7 @@ export default function Invoices() {
     }
   }
 
-  const getStatusBadge = (status: InvoiceStatus, paymentStatus: PaymentStatus, dueDate: string) => {
+  const getStatusBadge = (status: InvoiceStatus, paymentStatus: PaymentStatus, dueDate: string, issuedLabel: string) => {
     // Check if overdue: issued + not paid + due_date < today
     const isOverdue = status === InvoiceStatus.ISSUED &&
                       paymentStatus !== PaymentStatus.PAID &&
@@ -324,7 +328,7 @@ export default function Invoices() {
     // Document status styling
     const statusConfig = {
       [InvoiceStatus.DRAFT]: { color: 'bg-gray-200 text-gray-800', label: 'UTKAST' },
-      [InvoiceStatus.ISSUED]: { color: 'bg-blue-200 text-blue-800', label: 'SKICKAD' },
+      [InvoiceStatus.ISSUED]: { color: 'bg-blue-200 text-blue-800', label: issuedLabel },
       [InvoiceStatus.CANCELLED]: { color: 'bg-gray-400 text-gray-900', label: 'MAKULERAD' },
     }
 
@@ -378,10 +382,10 @@ export default function Invoices() {
   const filteredInvoices = filterInvoices(sortedInvoices, invoiceFilter)
   const filteredSupplierInvoices = filterInvoices(sortedSupplierInvoices, supplierInvoiceFilter)
 
-  const filterButtons = [
+  const filterButtons = (issuedLabel: string) => [
     { key: 'all', label: 'Alla' },
     { key: 'draft', label: 'Utkast' },
-    { key: 'issued', label: 'Skickade' },
+    { key: 'issued', label: issuedLabel },
     { key: 'overdue', label: 'Förfallna' },
     { key: 'paid', label: 'Betalda' },
     { key: 'cancelled', label: 'Makulerade' },
@@ -416,7 +420,7 @@ export default function Invoices() {
         </div>
 
         <div className="flex gap-2 mb-4 flex-wrap">
-          {filterButtons.map((f) => (
+          {filterButtons('Färdigställda').map((f) => (
             <button
               key={f.key}
               onClick={() => setInvoiceFilter(f.key)}
@@ -467,7 +471,7 @@ export default function Invoices() {
                     </td>
                     <td className="px-4 py-3 text-sm">{invoice.invoice_date}</td>
                     <td className="px-4 py-3 text-sm">{invoice.customer_name}</td>
-                    <td className="px-4 py-3 text-sm">{getStatusBadge(invoice.status, invoice.payment_status, invoice.due_date)}</td>
+                    <td className="px-4 py-3 text-sm">{getStatusBadge(invoice.status, invoice.payment_status, invoice.due_date, 'FÄRDIGSTÄLLD')}</td>
                     <td className="px-4 py-3 text-sm text-right font-mono">
                       {invoice.total_amount.toLocaleString('sv-SE', {
                         style: 'currency',
@@ -496,9 +500,9 @@ export default function Invoices() {
                               setConfirmSendInvoice(invoice)
                             }}
                             className="inline-flex items-center px-3 py-1 text-sm bg-primary-600 text-white rounded hover:bg-primary-700"
-                            title={selectedCompany?.accounting_basis === 'accrual' ? 'Skicka och bokför faktura' : 'Skicka faktura'}
+                            title={selectedCompany?.accounting_basis === 'accrual' ? 'Färdigställ och bokför faktura' : 'Färdigställ faktura'}
                           >
-                            Skicka
+                            Färdigställ
                           </button>
                         )}
                         {invoice.status === InvoiceStatus.ISSUED && invoice.payment_status !== PaymentStatus.PAID && (
@@ -552,7 +556,7 @@ export default function Invoices() {
         </div>
 
         <div className="flex gap-2 mb-4 flex-wrap">
-          {filterButtons.map((f) => (
+          {filterButtons('Registrerade').map((f) => (
             <button
               key={f.key}
               onClick={() => setSupplierInvoiceFilter(f.key)}
@@ -603,7 +607,7 @@ export default function Invoices() {
                     </td>
                     <td className="px-4 py-3 text-sm">{invoice.invoice_date}</td>
                     <td className="px-4 py-3 text-sm">{invoice.supplier_name}</td>
-                    <td className="px-4 py-3 text-sm">{getStatusBadge(invoice.status, invoice.payment_status, invoice.due_date)}</td>
+                    <td className="px-4 py-3 text-sm">{getStatusBadge(invoice.status, invoice.payment_status, invoice.due_date, 'REGISTRERAD')}</td>
                     <td className="px-4 py-3 text-sm text-right font-mono">
                       {invoice.total_amount.toLocaleString('sv-SE', {
                         style: 'currency',
@@ -746,11 +750,11 @@ export default function Invoices() {
             <div className="bg-primary-50 px-6 py-4 border-b border-primary-100">
               <div className="flex items-center gap-3">
                 <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center">
-                  <Send className="w-5 h-5 text-primary-600" />
+                  <FileText className="w-5 h-5 text-primary-600" />
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900">
-                    Skicka faktura
+                    Färdigställ faktura
                   </h3>
                   <p className="text-sm text-gray-600">
                     {confirmSendInvoice.invoice_number} - {confirmSendInvoice.customer_name}
@@ -762,12 +766,12 @@ export default function Invoices() {
             {/* Content */}
             <div className="px-6 py-4">
               <p className="text-gray-700">
-                Vill du skicka denna faktura?
+                Vill du färdigställa denna faktura? Den går inte att ändra efteråt.
               </p>
               <p className="text-sm text-gray-500 mt-2">
                 {selectedCompany?.accounting_basis === 'accrual'
-                  ? 'En verifikation kommer att skapas automatiskt och fakturan markeras som skickad.'
-                  : 'Fakturan markeras som skickad.'}
+                  ? 'Fakturan bokförs med en verifikation. Den skickas inte till kunden, så ladda ner PDF:en och skicka den själv.'
+                  : 'Fakturan bokförs när den betalas. Den skickas inte till kunden, så ladda ner PDF:en och skicka den själv.'}
               </p>
               <div className="mt-4 p-3 bg-gray-50 rounded-lg">
                 <div className="flex justify-between text-sm">
@@ -799,12 +803,12 @@ export default function Invoices() {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                     </svg>
-                    <span>Skickar...</span>
+                    <span>Färdigställer...</span>
                   </>
                 ) : (
                   <>
-                    <Send className="w-4 h-4" />
-                    <span>Skicka faktura</span>
+                    <FileText className="w-4 h-4" />
+                    <span>{selectedCompany?.accounting_basis === 'accrual' ? 'Färdigställ och bokför' : 'Färdigställ'}</span>
                   </>
                 )}
               </button>

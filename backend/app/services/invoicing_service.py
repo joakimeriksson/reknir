@@ -217,7 +217,7 @@ def pay_invoice(db: Session, invoice: Invoice, payment: MarkPaidRequest) -> Veri
     if invoice.status == InvoiceStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Fakturan måste vara utfärdad (skickad) innan betalning kan registreras",
+            detail="Fakturan måste vara färdigställd innan betalning kan registreras",
         )
     company = db.query(Company).filter(Company.id == invoice.company_id).first()
     amount = _payment_amount(invoice, payment)

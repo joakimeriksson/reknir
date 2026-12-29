@@ -402,7 +402,7 @@ def _data_members(zip_path: Path) -> dict[str, object]:
                     parsed = json.loads(text)
                 out[name] = _strip_ids(parsed)
             elif name.startswith("companies/") and name.endswith(".se"):
-                out[name] = [line for line in zf.read(name).decode().splitlines() if not line.startswith("#GEN")]
+                out[name] = [line for line in zf.read(name).decode("cp437").splitlines() if not line.startswith("#GEN")]
     return out
 
 
@@ -510,6 +510,48 @@ def test_export_verify_import_roundtrip(db_session, seeded, tmp_path, test_user)
     second = tmp_path / "second.zip"
     export_svc.export_archive(target, second, scope="instance", uploads_dir=uploads2)
     assert _data_members(second) == _data_members(first)
+
+
+def test_version_1_archive_still_imports(db_session, seeded, tmp_path):
+    """Version 1 had SIE files in UTF-8, with #UB for every account and none if the balance was unchanged."""
+    _, uploads = seeded
+    current, old = tmp_path / "current.zip", tmp_path / "old.zip"
+    export_svc.export_archive(db_session, current, scope="instance", uploads_dir=uploads)
+    with zipfile.ZipFile(current) as src, zipfile.ZipFile(old, "w") as dst:
+        manifest = json.loads(src.read("manifest.json"))
+        assert manifest["format_version"] == 2
+        manifest["format_version"] = 1
+        entries = {entry["path"]: entry for entry in manifest["files"]}
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "manifest.json":
+                continue
+            if name.endswith(".se"):
+                lines = data.decode("cp437").splitlines()
+                opening = {line.split()[2]: line.split()[3] for line in lines if line.startswith("#IB 0 ")}
+                kept = [
+                    line.replace("#RES 0 ", "#UB 0 ")
+                    for line in lines
+                    if not (line.startswith("#UB 0 ") and opening.get(line.split()[2]) == line.split()[3])
+                ]
+                assert kept != lines
+                data = ("\n".join(kept) + "\n").encode("utf-8")
+                entries[name].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            dst.writestr(name, data)
+        dst.writestr("manifest.json", json.dumps(manifest))
+
+    archive = import_svc.verify_archive(old)
+    target = _fresh_session()
+    report = import_svc.load_archive(target, archive, uploads_target=tmp_path / "up", import_users=True)
+    import_svc.cross_check_sie(target, archive, report)
+    assert report.warnings == []
+
+    # A real difference is still reported
+    sie = archive.companies[0].sie
+    label = next(iter(sie))
+    sie[label] = sie[label].replace("#UB 0 1930 ", "#UB 0 1930 9", 1)
+    import_svc.cross_check_sie(target, archive, report)
+    assert len(report.warnings) == 1 and "differs from archive copy" in report.warnings[0]
 
 
 def test_company_scope_has_no_users_or_credentials(db_session, seeded, tmp_path):

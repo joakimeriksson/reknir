@@ -5,14 +5,16 @@ SIE (Standard Import Export) is the Swedish standard for importing/exporting acc
 This service handles SIE4 format, which includes:
 - Chart of accounts (#KONTO)
 - Verifications and transactions (#VER, #TRANS)
-- Balances (#IB, #UB)
+- Balances (#IB, #UB, #RES)
 - Company info (#FNAMN, #ORGNR, #RAR)
 """
 
 import re
+import unicodedata
 from datetime import date, datetime
 from decimal import Decimal
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.account import Account, AccountType
@@ -20,6 +22,43 @@ from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.verification import TransactionLine, Verification
 from app.services import default_account_service
+
+# The only character set the SIE standard allows: "#FORMAT PC8", which is code page 437
+SIE_ENCODING = "cp437"
+
+# Characters that are common in descriptions but missing from code page 437
+_PC8_REPLACEMENTS = str.maketrans(
+    {"–": "-", "—": "-", "‘": "'", "’": "'", "“": "'", "”": "'", "…": "...", "€": "EUR", "ø": "ö", "Ø": "Ö"}
+)
+
+
+def to_pc8(text: str) -> str:
+    """Replace every character that does not exist in code page 437, so that the text can be encoded."""
+    result = []
+    for char in unicodedata.normalize("NFC", text).translate(_PC8_REPLACEMENTS):
+        try:
+            char.encode(SIE_ENCODING)
+        except UnicodeEncodeError:
+            char = unicodedata.normalize("NFKD", char).encode("ascii", "ignore").decode("ascii") or "?"
+        result.append(char)
+    return "".join(result)
+
+
+def encode_sie(text: str) -> bytes:
+    """SIE text as the bytes of a file."""
+    return to_pc8(text).encode(SIE_ENCODING)
+
+
+def decode_sie(content: bytes) -> str:
+    """The bytes of a SIE file as text.
+
+    Reknir used to write its own files in UTF-8. Those must still be readable, and
+    å, ä and ö in code page 437 are never valid UTF-8, so trying UTF-8 first is safe.
+    """
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return content.decode(SIE_ENCODING)
 
 
 def _parse_rar_from_file(file_content: str) -> tuple[date, date] | None:
@@ -446,8 +485,9 @@ def import_sie4(db: Session, company_id: int, file_content: str, fiscal_year_id:
                         account.opening_balance = balance
                         account.current_balance = balance  # Default, may be overwritten by UB
 
-        elif command == "UB":
-            # #UB year_index account_number closing_balance
+        elif command in ("UB", "RES"):
+            # #UB year_index account_number closing_balance (balance sheet accounts)
+            # #RES year_index account_number balance (income statement accounts)
             # year_index: 0 = current fiscal year, -1 = previous year, etc.
             if len(args) >= 3:
                 year_index = int(args[0])
@@ -658,7 +698,7 @@ def export_sie4(db: Session, company_id: int, fiscal_year_id: int, include_verif
         include_verifications: Whether to include verifications (default True)
 
     Returns:
-        SIE4 formatted string
+        SIE4 formatted string, with only characters that encode_sie() can write
     """
     company = db.query(Company).filter(Company.id == company_id).first()
     if not company:
@@ -671,6 +711,10 @@ def export_sie4(db: Session, company_id: int, fiscal_year_id: int, include_verif
     if fiscal_year.company_id != company_id:
         raise ValueError(f"Fiscal year {fiscal_year_id} does not belong to company {company_id}")
 
+    def quoted(text: str | None) -> str:
+        # A quote or a line break inside a field would cut the line short for the reader
+        return '"' + " ".join((text or "").replace('"', "'").split()) + '"'
+
     lines = []
 
     # Header
@@ -681,29 +725,41 @@ def export_sie4(db: Session, company_id: int, fiscal_year_id: int, include_verif
     lines.append("#SIETYP 4")
 
     # Company info
-    lines.append(f'#FNAMN "{company.name}"')
+    lines.append(f"#FNAMN {quoted(company.name)}")
     lines.append(f'#ORGNR "{company.org_number}"')
 
     # Fiscal year
     lines.append(f'#RAR 0 {fiscal_year.start_date.strftime("%Y%m%d")} {fiscal_year.end_date.strftime("%Y%m%d")}')
 
-    # Chart of accounts
+    # Chart of accounts. An inactive account is still needed if something is booked on it.
     accounts = (
         db.query(Account)
-        .filter(Account.company_id == company_id, Account.fiscal_year_id == fiscal_year_id, Account.active.is_(True))
+        .filter(
+            Account.company_id == company_id,
+            Account.fiscal_year_id == fiscal_year_id,
+            or_(
+                Account.active.is_(True),
+                Account.opening_balance != 0,
+                Account.id.in_(db.query(TransactionLine.account_id)),
+            ),
+        )
         .order_by(Account.account_number)
         .all()
     )
 
     for account in accounts:
-        lines.append(f'#KONTO {account.account_number} "{account.name}"')
+        lines.append(f"#KONTO {account.account_number} {quoted(account.name)}")
 
         # Opening balance (if not zero)
         if account.opening_balance != 0:
             lines.append(f"#IB 0 {account.account_number} {account.opening_balance}")
 
-        # Current balance (if different from opening)
-        if account.current_balance != account.opening_balance:
+        # Closing balance: #RES for the income statement, #UB for the balance sheet. The balance
+        # sheet gets one even if nothing was booked, since a reader takes a missing #UB as zero.
+        if account.account_number >= 3000:
+            if account.current_balance != 0:
+                lines.append(f"#RES 0 {account.account_number} {account.current_balance}")
+        elif account.opening_balance != 0 or account.current_balance != 0:
             lines.append(f"#UB 0 {account.account_number} {account.current_balance}")
 
     # Verifications
@@ -718,7 +774,7 @@ def export_sie4(db: Session, company_id: int, fiscal_year_id: int, include_verif
         for ver in verifications:
             # #VER series number date "description"
             ver_date = ver.transaction_date.strftime("%Y%m%d")
-            lines.append(f'#VER "{ver.series}" {ver.verification_number} {ver_date} "{ver.description}"')
+            lines.append(f"#VER {quoted(ver.series)} {ver.verification_number} {ver_date} {quoted(ver.description)}")
             lines.append("{")
 
             # Transactions
@@ -726,9 +782,9 @@ def export_sie4(db: Session, company_id: int, fiscal_year_id: int, include_verif
                 account = line.account
                 # In SIE4, debit is positive, credit is negative
                 amount = line.debit - line.credit
-                trans_desc = f' "{line.description}"' if line.description else ""
+                trans_desc = f" {quoted(line.description)}" if line.description else ""
                 lines.append(f"  #TRANS {account.account_number} {{}} {amount}{trans_desc}")
 
             lines.append("}")
 
-    return "\n".join(lines)
+    return to_pc8("\n".join(lines))

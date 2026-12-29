@@ -81,7 +81,7 @@ TOOL_DISPLAY_NAMES = {
     "register_supplier_invoice": "Bokför leverantörsfaktura",
     "mark_supplier_invoice_paid": "Markera leverantörsfaktura som betald",
     "create_invoice": "Skapa faktura",
-    "send_invoice": "Skicka faktura",
+    "send_invoice": "Färdigställ faktura",
     "mark_invoice_paid": "Markera faktura som betald",
     "create_expense": "Skapa utlägg",
 }
@@ -557,7 +557,7 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "send_invoice",
-            "description": "Skicka/utfärda en faktura (ändrar status från utkast till utfärdad och skapar verifikation).",
+            "description": "Färdigställ en faktura (från utkast till färdigställd, och bokför den med faktureringsmetoden). Den skickas inte till kunden.",
             "parameters": {
                 "type": "object",
                 "properties": {
