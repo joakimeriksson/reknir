@@ -26,6 +26,7 @@ services:
       DATABASE_URL: postgresql://reknir:reknir@postgres:5432/reknir
       SECRET_KEY: only-for-tests
       APP_URL: http://localhost
+      DEBUG: "False"
     tmpfs: /app/uploads:mode=1777
     # There is no web page here, but nginx wants to know where it is
     networks:
