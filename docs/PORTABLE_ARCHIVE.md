@@ -31,7 +31,10 @@ Differences from the original proposal, as built:
   - the year-end closings with their adjustments, reconciliations, checklist and
     events (`year_end_closings.json`)
 
-  Older archives without these files import as before, and `format_version` is still 1;
+  Older archives without these files import as before;
+- `format_version` is 2 since the SIE files are written in code page 437, as their
+  `#FORMAT PC8` says, and since attachments can be linked to a fiscal year. Version 1
+  archives import as before. An older Reknir refuses version 2 and asks for an upgrade;
 - the SIE cross-check after import reports a warning rather than failing, since
   the ledger rows are inserted verbatim and already checked to balance.
 
@@ -159,7 +162,7 @@ rewrite can keep passwords. Without the flag, imported users get a reset flow.
 ```json
 {
   "format": "reknir-archive",
-  "format_version": 1,
+  "format_version": 2,
   "created_at": "2026-09-12T10:41:03Z",
   "created_by": "reknir 1.3.4",
   "alembic_revision": "a1b2c3d4",
@@ -220,7 +223,8 @@ by email and falls back to the importing user.
    are unique per series and gap-free per year). Any difference → rollback with
    a report listing the rows.
 6. Regenerate the SIE4 file for each year from the imported data and compare
-   with `sie/<year>.se` from the archive, ignoring `#GEN` and ordering. This is
+   with `sie/<year>.se` from the archive, ignoring `#GEN` and ordering. Files from
+   older versions (UTF-8, `#UB` for all accounts) are read and compared too. This is
    the cheapest strong end-to-end check that the ledger survived intact.
 7. Copy attachment files into `uploads/attachments/` (new storage filenames are
    fine; the row is updated) and the logo into `uploads/logos/`.
