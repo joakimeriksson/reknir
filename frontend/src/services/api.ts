@@ -454,7 +454,18 @@ export const attachmentApi = {
   get: (id: number) => api.get<Attachment>(`/attachments/${id}`),
   download: (id: number) => api.get(`/attachments/${id}/content`, { responseType: 'blob' }),
   delete: (id: number) => api.delete(`/attachments/${id}`),
-  list: (companyId: number) => api.get<Attachment[]>('/attachments/', { params: { company_id: companyId } }),
+  // All attachments, newest first. The server returns at most 1000 at a time.
+  list: async (companyId: number) => {
+    const pageSize = 1000
+    const data: Attachment[] = []
+    for (;;) {
+      const page = await api.get<Attachment[]>('/attachments/', {
+        params: { company_id: companyId, limit: pageSize, offset: data.length },
+      })
+      data.push(...page.data)
+      if (page.data.length < pageSize) return { data }
+    }
+  },
 }
 
 // SIE4 Import/Export

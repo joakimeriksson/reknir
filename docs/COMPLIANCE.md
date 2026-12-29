@@ -152,11 +152,13 @@ entries are described in `docs/CLAUDE.md`, section 15. What it enforces:
 - The signed årsredovisning, the filed tax return, year-end statements and
   minutes can be saved on the fiscal year, also after it is closed. Only an
   admin can take one off a closed year. Both are logged, and the documents are
-  part of the portable archive.
+  part of the portable archive. A year with documents or verifications cannot
+  be deleted.
 
 ## Still by convention, not enforced
 
-- 7-year retention of attachments (deletion is possible for unlinked files).
+- 7-year retention of attachments (deletion is possible for unlinked files, and
+  is logged).
 - Filing: Reknir writes the SRU files for the tax return but does not submit
   them. A return or annual report counts as filed when the user marks it so.
 - The årsredovisning (K2) is made outside Reknir for now. Rapporter has the

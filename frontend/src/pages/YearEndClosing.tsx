@@ -120,7 +120,10 @@ export default function YearEndClosing() {
         </>
       )}
 
-      {!inGuide && <FiscalYearDocuments key={selectedFiscalYear.id} fiscalYear={selectedFiscalYear} />}
+      {/* Right after a change of company, the selected year can still be the other company's */}
+      {!inGuide && selectedFiscalYear.company_id === selectedCompany.id && (
+        <FiscalYearDocuments key={selectedFiscalYear.id} fiscalYear={selectedFiscalYear} />
+      )}
     </div>
   )
 }

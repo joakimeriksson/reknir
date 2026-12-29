@@ -27,3 +27,5 @@ def downgrade() -> None:
     # PostgreSQL cannot remove enum values, but the older code cannot read rows that use them.
     # The files stay as unlinked attachments.
     op.execute("DELETE FROM attachment_links WHERE entity_type::text = 'FISCAL_YEAR'")
+    roles = ", ".join(f"'{role}'" for role in ROLES)
+    op.execute(f"UPDATE attachment_links SET role = 'SUPPORTING' WHERE role::text IN ({roles})")
