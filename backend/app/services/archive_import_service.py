@@ -524,6 +524,7 @@ def load_archive(
                 is_service_account=row.is_service_account,
                 owner_id=owner_id,
                 api_key_hash=row.api_key_hash,
+                access_level=row.access_level,
                 created_at=_naive(row.created_at),
                 updated_at=_naive(row.updated_at),
             )
@@ -895,6 +896,7 @@ def _load_company(
             supplier_id=sup_map.get_required(i.supplier_id),
             supplier_invoice_number=i.supplier_invoice_number,
             our_invoice_number=i.our_invoice_number,
+            vat_type=i.vat_type,
             invoice_date=i.invoice_date,
             due_date=i.due_date,
             paid_date=i.paid_date,

@@ -38,6 +38,7 @@ export default function DeadlinesCard({ deadlines }: { deadlines: Deadline[] }) 
             <span>
               <span className="inline-block w-20 text-xs uppercase tracking-wide opacity-70">{KIND_LABEL[d.kind]}</span>
               {d.title}
+              {d.note && d.status !== 'locked' && <span className="block text-xs opacity-80">{d.note}</span>}
             </span>
             <span className="whitespace-nowrap font-mono">
               {d.due} <span className="opacity-70">({label(d)})</span>

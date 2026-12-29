@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { invoiceApi } from '@/services/api'
-import type { Customer, Account, InvoiceLine } from '@/types'
+import type { Customer, Account, InvoiceCreateData, InvoiceLine } from '@/types'
 import { getErrorMessage } from '@/utils/errors'
+import { useCompany } from '@/contexts/CompanyContext'
 
 // ============================================================================
 // Types & Interfaces
@@ -25,6 +26,8 @@ export interface InvoiceFormProps {
   onSuccess: () => void
   onCancel: () => void
   initialData?: InvoiceInitialData
+  // Takes the filled in form instead of creating an invoice, e.g. to save it in a proposal
+  onSave?: (data: InvoiceCreateData) => Promise<void>
   renderFooter?: (props: {
     onSubmit: () => void
     onCancel: () => void
@@ -66,8 +69,13 @@ export default function InvoiceForm({
   onSuccess,
   onCancel,
   initialData,
+  onSave,
   renderFooter,
 }: InvoiceFormProps) {
+  const { selectedCompany } = useCompany()
+  // a company that is not registered for VAT may not charge it
+  const vatRegistered = selectedCompany?.is_vat_registered ?? true
+  const defaultVatRate = vatRegistered ? 25 : 0
   const [customerId, setCustomerId] = useState<number>(initialData?.customerId || 0)
   const [invoiceDate, setInvoiceDate] = useState(initialData?.invoiceDate || new Date().toISOString().split('T')[0])
   const [dueDate, setDueDate] = useState(initialData?.dueDate || '')
@@ -81,28 +89,30 @@ export default function InvoiceForm({
           quantity: l.quantity || 1,
           unit: l.unit || 'st',
           unit_price: l.unit_price || 0,
-          vat_rate: l.vat_rate ?? 25,
+          vat_rate: vatRegistered ? (l.vat_rate ?? defaultVatRate) : 0,
           account_id: l.account_id,
         }))
-      : [{ description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: 25 }]
+      : [{ description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: defaultVatRate }]
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Update due date when customer changes
+  // Update due date when customer or invoice date changes, but keep the one the form was opened with
+  const dueDateFor = useRef(initialData?.dueDate ? `${customerId} ${invoiceDate}` : null)
   useEffect(() => {
-    if (customerId > 0) {
+    if (dueDateFor.current !== `${customerId} ${invoiceDate}`) {
       const customer = customers.find(c => c.id === customerId)
       if (customer) {
         const date = new Date(invoiceDate)
         date.setDate(date.getDate() + customer.payment_terms_days)
         setDueDate(date.toISOString().split('T')[0])
+        dueDateFor.current = `${customerId} ${invoiceDate}`
       }
     }
   }, [customerId, invoiceDate, customers])
 
   const addLine = () => {
-    setLines([...lines, { description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: 25 }])
+    setLines([...lines, { description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: defaultVatRate }])
   }
 
   const removeLine = (index: number) => {
@@ -117,7 +127,7 @@ export default function InvoiceForm({
     setLines(newLines)
   }
 
-  const isValid = customerId > 0 && lines.every(l => l.description.trim() !== '')
+  const isValid = customerId !== 0 && lines.every(l => l.description.trim() !== '')
 
   const handleSubmit = async () => {
     if (customerId === 0) {
@@ -134,7 +144,7 @@ export default function InvoiceForm({
     setError(null)
 
     try {
-      await invoiceApi.create({
+      const data: InvoiceCreateData = {
         company_id: companyId,
         customer_id: customerId,
         invoice_date: invoiceDate,
@@ -151,7 +161,12 @@ export default function InvoiceForm({
           vat_rate: line.vat_rate,
           account_id: line.account_id,
         })),
-      })
+      }
+      if (onSave) {
+        await onSave(data)
+        return
+      }
+      await invoiceApi.create(data)
       onSuccess()
     } catch (err) {
       console.error('Failed to create invoice:', err)
@@ -261,7 +276,7 @@ export default function InvoiceForm({
             {lines.map((line, index) => (
               <div key={index} className="space-y-2 p-3 bg-gray-50 rounded">
                 <div className="grid grid-cols-12 gap-2 items-start">
-                  <div className="col-span-4">
+                  <div className="col-span-12 md:col-span-4">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Beskrivning *
                     </label>
@@ -274,7 +289,7 @@ export default function InvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-4 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Antal *
                     </label>
@@ -292,7 +307,7 @@ export default function InvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-1">
+                  <div className="col-span-3 md:col-span-1">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Enhet
                     </label>
@@ -304,7 +319,7 @@ export default function InvoiceForm({
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-5 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       À-pris *
                     </label>
@@ -322,7 +337,7 @@ export default function InvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-8 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Moms *
                     </label>
@@ -331,13 +346,12 @@ export default function InvoiceForm({
                       onChange={(e) => updateLine(index, 'vat_rate', parseFloat(e.target.value))}
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-primary-500"
                     >
-                      <option value={0}>0%</option>
-                      <option value={6}>6%</option>
-                      <option value={12}>12%</option>
-                      <option value={25}>25%</option>
+                      {(vatRegistered ? [0, 6, 12, 25] : [0]).map(rate => (
+                        <option key={rate} value={rate}>{rate}%</option>
+                      ))}
                     </select>
                   </div>
-                  <div className="col-span-1">
+                  <div className="col-span-4 md:col-span-1">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       &nbsp;
                     </label>
@@ -395,6 +409,11 @@ export default function InvoiceForm({
             <span>Totalt:</span>
             <span className="font-mono">{totals.totalAmount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
+          {!vatRegistered && (
+            <p className="text-sm text-gray-600 mt-2">
+              Företaget är inte momsregistrerat, så fakturan är utan moms.
+            </p>
+          )}
         </div>
 
         {/* Message */}

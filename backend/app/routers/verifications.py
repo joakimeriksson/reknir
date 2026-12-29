@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import desc, func
+from sqlalchemy import String, cast, desc, func, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -24,7 +24,7 @@ from app.schemas.verification import (
     VerificationResponse,
     VerificationUpdate,
 )
-from app.services import fixed_asset_service, ledger_service, year_end_closing_service
+from app.services import correction_service, fixed_asset_service, ledger_service, year_end_closing_service
 
 router = APIRouter()
 
@@ -129,6 +129,8 @@ async def list_verifications(
     start_date: date | None = None,
     end_date: date | None = None,
     series: str | None = None,
+    search: str | None = Query(None, description="Text in the description or on a line, or a number such as A12"),
+    account_number: int | None = Query(None, description="Only verifications with a line on this account"),
     limit: int = Query(100, le=1000),
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -160,6 +162,19 @@ async def list_verifications(
         query = query.filter(Verification.transaction_date <= end_date)
     if series:
         query = query.filter(Verification.series == series)
+    if account_number is not None:
+        query = query.filter(
+            Verification.transaction_lines.any(TransactionLine.account.has(Account.account_number == account_number))
+        )
+    if search and search.strip():
+        text = search.strip()
+        query = query.filter(
+            or_(
+                Verification.description.icontains(text, autoescape=True),
+                Verification.transaction_lines.any(TransactionLine.description.icontains(text, autoescape=True)),
+                func.lower(Verification.series + cast(Verification.verification_number, String)) == text.lower(),
+            )
+        )
 
     results = (
         query.order_by(desc(Verification.transaction_date), desc(Verification.verification_number))
@@ -171,6 +186,7 @@ async def list_verifications(
     return [
         VerificationListItem(
             id=v.id,
+            fiscal_year_id=v.fiscal_year_id,
             verification_number=v.verification_number,
             series=v.series,
             transaction_date=v.transaction_date,
@@ -420,18 +436,11 @@ async def reverse_verification(
     await verify_company_access(verification.company_id, current_user, db)
     body = body or ReversalCreate()
     try:
-        when = year_end_closing_service.check_reversal(db, verification, body.transaction_date)
-        reversal = ledger_service.create_reversal(
-            db, verification, current_user, description=body.description, transaction_date=when
+        reversal = correction_service.reverse(
+            db, verification, current_user, transaction_date=body.transaction_date, description=body.description
         )
-        year_end_closing_service.undo_cutoff(db, verification, current_user)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    # Cancelled within its own year, the disposal or vinstdisposition never happened.
-    # A reversal in a later year is a correction there; the earlier year keeps its history.
-    if reversal.fiscal_year_id == verification.fiscal_year_id:
-        fixed_asset_service.undo_disposal(db, verification.id)
-        year_end_closing_service.undo_appropriation(db, verification.id, current_user)
     db.commit()
     db.refresh(reversal)
     return _response(db, reversal)

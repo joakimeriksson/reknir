@@ -171,6 +171,10 @@ class SupplierInvoice(Base):
     vat_amount = Column(Numeric(15, 2), nullable=False)
     net_amount = Column(Numeric(15, 2), nullable=False)
 
+    # Swedish VAT on the invoice, or goods/services from another EU country where the
+    # buyer accounts for the VAT: "domestic", "eu_goods" or "eu_services" (see reverse_charge)
+    vat_type = Column(String(20), nullable=False, default="domestic", server_default="domestic")
+
     # Status
     status = Column(
         SQLEnum(InvoiceStatus, values_callable=lambda x: [e.value for e in x]),

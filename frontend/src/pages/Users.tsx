@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Users as UsersIcon, Plus, Building2, Trash2, Bot, RefreshCw, Copy, Eye, EyeOff, KeyRound, UserX, UserCheck } from 'lucide-react'
-import api from '../services/api'
+import api, { oauthApi } from '../services/api'
 import { getErrorMessage } from '../utils/errors'
 import { useToast } from '@/contexts/ToastContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { authService } from '../services/authService'
 import type { PasswordResetLink } from '../types/auth'
+import type { SignInSettings } from '../types'
 
 interface User {
   id: number
@@ -17,6 +18,23 @@ interface User {
   created_at: string
 }
 
+type AccessLevel = 'read' | 'propose' | 'full'
+
+const ACCESS_LEVELS: { value: AccessLevel; label: string; description: string }[] = [
+  { value: 'read', label: 'Läsa', description: 'Kan läsa de företag du väljer, men inte ändra något.' },
+  {
+    value: 'propose',
+    label: 'Läsa och föreslå',
+    description: 'Kan också lägga förslag. Inget bokförs förrän någon har godkänt det i Reknir.',
+  },
+  {
+    value: 'full',
+    label: 'Full behörighet',
+    description:
+      'Kan göra det mesta en användare kan i företagen: bokföra, ändra inställningar, låsa perioder och göra bokslut. Ingen behöver godkänna. Välj bara för egna skript, inte för en AI.',
+  },
+]
+
 interface ServiceAccount {
   id: number
   full_name: string
@@ -25,6 +43,11 @@ interface ServiceAccount {
   is_active: boolean
   is_service_account: boolean
   owner_id: number | null
+  access_level: AccessLevel
+  company_ids: number[]
+  api_key_last_used_at: string | null
+  /** Set when the program signs in instead of using a key */
+  oauth_host: string | null
   created_at: string
 }
 
@@ -54,8 +77,10 @@ export default function Users() {
 
   // Service account states
   const [serviceAccounts, setServiceAccounts] = useState<ServiceAccount[]>([])
+  const [signIn, setSignIn] = useState<SignInSettings | null>(null)
   const [showCreateBotModal, setShowCreateBotModal] = useState(false)
   const [newBotName, setNewBotName] = useState('')
+  const [newBotLevel, setNewBotLevel] = useState<AccessLevel>('read')
   const [createdApiKey, setCreatedApiKey] = useState<string | null>(null)
   const [showApiKey, setShowApiKey] = useState(false)
   const [rotatedApiKey, setRotatedApiKey] = useState<{ id: number; key: string } | null>(null)
@@ -67,6 +92,7 @@ export default function Users() {
     loadUsers()
     loadCompanies()
     loadServiceAccounts()
+    loadSignIn()
   }, [])
 
   const loadUsers = async () => {
@@ -107,13 +133,39 @@ export default function Users() {
     }
   }
 
+  const loadSignIn = async () => {
+    try {
+      setSignIn((await oauthApi.settings()).data)
+    } catch (error) {
+      console.error('Failed to load the sign-in settings:', error)
+    }
+  }
+
+  const stoppedBySwitch = (sa: ServiceAccount) => sa.is_active && !!sa.oauth_host && signIn?.enabled === false
+
+  const handleTurnSignIn = async (enabled: boolean) => {
+    const connected = serviceAccounts.filter((sa) => sa.oauth_host && sa.is_active).map((sa) => sa.full_name)
+    if (!enabled && connected.length > 0 && !confirm(
+      `${connected.join(', ')} slutar fungera tills du slår på inloggningen igen. Vill du stänga av den?`,
+    )) return
+    try {
+      setSignIn((await oauthApi.turn(enabled)).data)
+    } catch (error) {
+      showToast(getErrorMessage(error, 'Kunde inte ändra inloggningen för AI-program'), 'error')
+    }
+  }
+
   const handleCreateServiceAccount = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const response = await api.post('/auth/service-accounts', { full_name: newBotName })
+      const response = await api.post('/auth/service-accounts', {
+        full_name: newBotName,
+        access_level: newBotLevel,
+      })
       setCreatedApiKey(response.data.api_key)
       setShowApiKey(true)
       setNewBotName('')
+      setNewBotLevel('read')
       loadServiceAccounts()
     } catch (error) {
       alert(getErrorMessage(error, 'Kunde inte skapa bot-konto'))
@@ -127,6 +179,16 @@ export default function Users() {
       loadServiceAccounts()
     } catch (error) {
       alert(getErrorMessage(error, 'Kunde inte inaktivera bot-konto'))
+    }
+  }
+
+  const handleChangeLevel = async (account: ServiceAccount, level: AccessLevel) => {
+    if (level === 'full' && !confirm(`Ska ${account.full_name} kunna bokföra, ändra inställningar och göra bokslut utan att någon godkänner?`)) return
+    try {
+      await api.patch(`/auth/service-accounts/${account.id}`, { access_level: level })
+      loadServiceAccounts()
+    } catch (error) {
+      showToast(getErrorMessage(error, 'Kunde inte ändra behörigheten'), 'error')
     }
   }
 
@@ -168,7 +230,8 @@ export default function Users() {
 
   const handleToggleActive = async (user: User) => {
     const verb = user.is_active ? 'inaktivera' : 'aktivera'
-    if (!confirm(`Vill du ${verb} ${user.full_name}?`)) return
+    const programs = user.is_active && user.is_admin ? ' Bot-konton som personen har skapat slutar också att fungera.' : ''
+    if (!confirm(`Vill du ${verb} ${user.full_name}?${programs}`)) return
     try {
       await authService.adminUpdateUser(user.id, { is_active: !user.is_active })
       loadUsers()
@@ -188,6 +251,7 @@ export default function Users() {
         { role: selectedRole }
       )
       loadUserCompanies(selectedUser.id)
+      loadServiceAccounts()
       setSelectedCompanyId(null)
     } catch (error) {
       showToast(getErrorMessage(error, 'Failed to grant access'), 'error')
@@ -202,6 +266,7 @@ export default function Users() {
       if (selectedUser) {
         loadUserCompanies(selectedUser.id)
       }
+      loadServiceAccounts()
     } catch (error) {
       showToast(getErrorMessage(error, 'Failed to revoke access'), 'error')
     }
@@ -373,7 +438,7 @@ export default function Users() {
       <div className="flex items-center justify-between mt-10">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Bot-konton</h2>
-          <p className="text-gray-500 mt-1">Hantera bot-användare för automatisering (t.ex. MCP)</p>
+          <p className="text-gray-500 mt-1">AI-program och egna skript som når Reknir med en nyckel. AI-program som loggar in själva visas här när du har tillåtit dem.</p>
         </div>
         <button
           onClick={() => setShowCreateBotModal(true)}
@@ -384,12 +449,48 @@ export default function Users() {
         </button>
       </div>
 
+      {signIn && (
+        <div className="bg-white rounded-lg shadow p-5 flex items-center justify-between gap-6">
+          <div>
+            <h3 id="sign-in-switch" className="font-semibold text-gray-900">Låt AI-program logga in</h3>
+            <p className="text-sm text-gray-500 mt-1">
+              Behövs för program som inte tar emot en nyckel, som ChatGPT och Gemini. En administratör väljer vilka
+              företag varje program får nå och vad det får göra. Nycklar fungerar även när det här är avstängt.
+            </p>
+            {!signIn.possible && (
+              <p className="text-sm text-amber-700 mt-2">
+                Fungerar bara när Reknir har en adress med https. Den anges som APP_URL på servern.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={signIn.enabled}
+            aria-labelledby="sign-in-switch"
+            onClick={() => handleTurnSignIn(!signIn.enabled)}
+            disabled={!signIn.possible && !signIn.enabled}
+            className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors flex-shrink-0 disabled:opacity-50 ${
+              signIn.enabled ? 'bg-primary-600' : 'bg-gray-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                signIn.enabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white rounded-lg shadow overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Bot</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Skapad</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Behörighet</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Företag</th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Senast använd</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Åtgärder</th>
             </tr>
@@ -397,7 +498,7 @@ export default function Users() {
           <tbody className="bg-white divide-y divide-gray-200">
             {serviceAccounts.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-gray-500">
+                <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
                   Inga bot-konton skapade ännu.
                 </td>
               </tr>
@@ -411,20 +512,48 @@ export default function Users() {
                       </div>
                       <div className="ml-4">
                         <div className="text-sm font-medium text-gray-900">{sa.full_name}</div>
-                        <div className="text-xs text-gray-400">ID: {sa.id}</div>
+                        <div className="text-xs text-gray-400">
+                          Skapad {new Date(sa.created_at).toLocaleDateString('sv-SE')}
+                        </div>
+                        {sa.oauth_host && (
+                          <div className="text-xs text-gray-500">
+                            Loggar in från {['localhost', '127.0.0.1', '::1'].includes(sa.oauth_host) ? 'en dator' : sa.oauth_host}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <select
+                      value={sa.access_level}
+                      onChange={(e) => handleChangeLevel(sa, e.target.value as AccessLevel)}
+                      disabled={!sa.is_active}
+                      aria-label={`Behörighet för ${sa.full_name}`}
+                      title={ACCESS_LEVELS.find((l) => l.value === sa.access_level)?.description}
+                      className="text-sm border border-gray-300 rounded-lg px-2 py-1 disabled:opacity-50"
+                    >
+                      {ACCESS_LEVELS.filter((level) => !sa.oauth_host || level.value !== 'full').map((level) => (
+                        <option key={level.value} value={level.value}>{level.label}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-6 py-4 text-sm text-gray-500">
+                    {sa.company_ids.length > 0
+                      ? sa.company_ids.map((id) => companies.find((c) => c.id === id)?.name ?? `Företag ${id}`).join(', ')
+                      : <span className="text-amber-700">Inget valt</span>}
+                  </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {new Date(sa.created_at).toLocaleDateString('sv-SE')}
+                    {sa.api_key_last_used_at
+                      ? new Date(`${sa.api_key_last_used_at}Z`).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
+                      : 'Aldrig'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span
                       className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                        sa.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                        sa.is_active && !stoppedBySwitch(sa) ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                       }`}
                     >
-                      {sa.is_active ? 'Aktiv' : 'Inaktiv'}
+                      {stoppedBySwitch(sa) ? 'Inloggning avstängd' : sa.is_active ? 'Aktiv' : 'Inaktiv'}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
@@ -436,13 +565,15 @@ export default function Users() {
                         <Building2 className="w-4 h-4" />
                         Företag
                       </button>
-                      <button
-                        onClick={() => handleRotateKey(sa.id)}
-                        className="text-amber-600 hover:text-amber-900 flex items-center gap-1"
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                        Rotera nyckel
-                      </button>
+                      {!sa.oauth_host && (
+                        <button
+                          onClick={() => handleRotateKey(sa.id)}
+                          className="text-amber-600 hover:text-amber-900 flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          Rotera nyckel
+                        </button>
+                      )}
                       {sa.is_active && (
                         <button
                           onClick={() => handleDeactivateServiceAccount(sa.id)}
@@ -540,6 +671,27 @@ export default function Users() {
                       Ett beskrivande namn som visas i granskningsloggen.
                     </p>
                   </div>
+                  <fieldset>
+                    <legend className="block text-sm font-medium text-gray-700 mb-1">Behörighet</legend>
+                    <div className="space-y-2">
+                      {ACCESS_LEVELS.map((level) => (
+                        <label key={level.value} className="flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="access_level"
+                            value={level.value}
+                            checked={newBotLevel === level.value}
+                            onChange={() => setNewBotLevel(level.value)}
+                            className="mt-1"
+                          />
+                          <span>
+                            <span className="block text-sm text-gray-900">{level.label}</span>
+                            <span className="block text-xs text-gray-500">{level.description}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <div className="flex gap-3 mt-6">
                     <button
                       type="submit"

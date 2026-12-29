@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     # Application
     app_name: str = "Reknir - Swedish Bookkeeping"
     debug: bool = True
+    app_url: str = ""  # the address people open Reknir at, such as https://reknir.example.com
 
     # Backup
     backup_dir: str = "/backups"

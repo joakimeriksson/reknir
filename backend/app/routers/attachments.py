@@ -6,14 +6,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, verify_company_access
-from app.models.attachment import Attachment, AttachmentLink, AttachmentStatus, EntityType
+from app.models.attachment import Attachment, AttachmentLink, EntityType
 from app.models.expense import Expense
 from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, SupplierInvoice
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.attachment import AttachmentListItem, AttachmentResponse
-from app.services import attachment_service, audit_service
+from app.services import attachment_service, audit_service, proposal_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -110,28 +110,7 @@ async def upload_attachment(
     # Verify company access
     await verify_company_access(company_id, current_user, db)
 
-    # Validate the upload
-    mime_type = attachment_service.validate_upload(file)
-
-    # Generate storage filename
-    storage_filename = attachment_service.generate_storage_filename(file.filename)
-
-    # Save file and get size/checksum
-    size_bytes, checksum = await attachment_service.save_file(file, storage_filename)
-
-    # Create attachment record
-    attachment = Attachment(
-        company_id=company_id,
-        original_filename=file.filename,
-        storage_filename=storage_filename,
-        mime_type=mime_type,
-        size_bytes=size_bytes,
-        checksum_sha256=checksum,
-        status=AttachmentStatus.UPLOADED,
-        created_by=current_user.id,
-    )
-
-    db.add(attachment)
+    attachment = await attachment_service.store_upload(db, company_id, file, current_user.id)
     db.commit()
     db.refresh(attachment)
 
@@ -157,6 +136,9 @@ async def list_attachments(
         .offset(offset)
         .all()
     )
+    waiting = proposal_service.pending_for_attachments(db, [a.id for a in attachments])
+    for attachment in attachments:
+        attachment.proposal_id = waiting.get(attachment.id)
 
     return attachments
 
@@ -236,6 +218,13 @@ async def delete_attachment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Cannot delete attachment that is linked to {link_count} entities. Unlink first.",
+        )
+
+    waiting = proposal_service.pending_for_attachments(db, [attachment_id]).get(attachment_id)
+    if waiting:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Underlaget hör till förslag {waiting}, som väntar på godkännande.",
         )
 
     # Delete file from storage

@@ -35,6 +35,8 @@ Differences from the original proposal, as built:
 - `format_version` is 2 since the SIE files are written in code page 437, as their
   `#FORMAT PC8` says, and since attachments can be linked to a fiscal year. Version 1
   archives import as before. An older Reknir refuses version 2 and asks for an upgrade;
+- proposals from an AI and upload links are not part of the archive. What was approved
+  is in the books and in the audit log;
 - the SIE cross-check after import reports a warning rather than failing, since
   the ledger rows are inserted verbatim and already checked to balance.
 

@@ -45,6 +45,21 @@ jobs:
       - name: Build
         run: docker run --rm reknir-frontend npm run build
 
+  mcp-server:
+    name: MCP Server Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Lint with ruff
+        run: |
+          docker build --target test -t reknir-mcp-test ./mcp-server
+          docker run --rm reknir-mcp-test sh -c "ruff check . && ruff format --check ."
+
+      - name: Run the tools against a real Reknir
+        run: docker compose -f mcp-server/docker-compose.test.yml up --build --exit-code-from tests
+
   docker-compose:
     name: Docker Compose Build
     runs-on: ubuntu-latest

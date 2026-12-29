@@ -12,7 +12,7 @@ from app.models.company import Company, VATReportingPeriod
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.models.verification import TransactionLine, Verification
-from app.services import fiscal_year_service, vat_report_service
+from app.services import deadline_service, fiscal_year_service, vat_report_service
 from app.services.report_pdf_service import (
     generate_balance_sheet_pdf,
     generate_general_ledger_pdf,
@@ -654,59 +654,18 @@ async def get_vat_periods(
     if not company:
         return {"error": "Company not found", "periods": []}
 
-    periods = []
-
-    if company.vat_reporting_period == VATReportingPeriod.MONTHLY:
-        # Generate 12 monthly periods
-        for month in range(1, 13):
-            # Start date: first day of month
-            start = date(year, month, 1)
-            # End date: last day of month
-            if month == 12:
-                end = date(year, 12, 31)
-            else:
-                end = date(year, month + 1, 1) - timedelta(days=1)
-
-            periods.append(
-                {
-                    "name": f"{year}-{month:02d} (Månad {month})",
-                    "start_date": start.isoformat(),
-                    "end_date": end.isoformat(),
-                    "period_type": "monthly",
-                }
-            )
-
-    elif company.vat_reporting_period == VATReportingPeriod.QUARTERLY:
-        # Generate 4 quarterly periods
-        quarters = [("Q1", 1, 3), ("Q2", 4, 6), ("Q3", 7, 9), ("Q4", 10, 12)]
-
-        for quarter_name, start_month, end_month in quarters:
-            start = date(year, start_month, 1)
-            # End date: last day of last month in quarter
-            if end_month == 12:
-                end = date(year, 12, 31)
-            else:
-                end = date(year, end_month + 1, 1) - timedelta(days=1)
-
-            periods.append(
-                {
-                    "name": f"{year} {quarter_name}",
-                    "start_date": start.isoformat(),
-                    "end_date": end.isoformat(),
-                    "period_type": "quarterly",
-                }
-            )
-
-    elif company.vat_reporting_period == VATReportingPeriod.YEARLY:
-        # Generate 1 yearly period
-        periods.append(
-            {
-                "name": f"{year} (Helår)",
-                "start_date": date(year, 1, 1).isoformat(),
-                "end_date": date(year, 12, 31).isoformat(),
-                "period_type": "yearly",
-            }
-        )
+    suffix = {VATReportingPeriod.MONTHLY: "Månad {}", VATReportingPeriod.YEARLY: "Helår"}.get(
+        company.vat_reporting_period
+    )
+    periods = [
+        {
+            "name": f"{name} ({suffix.format(start.month)})" if suffix else name,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "period_type": company.vat_reporting_period.value,
+        }
+        for name, start, end in deadline_service.vat_periods(db, company, year)
+    ]
 
     return {
         "company_id": company_id,

@@ -61,6 +61,20 @@ services:
     restart: unless-stopped
     command: npm run dev -- --host 0.0.0.0
 
+  # Lets an AI read the books and make proposals (see mcp-server/README.md)
+  mcp:
+    build: ./mcp-server
+    container_name: reknir-mcp
+    environment:
+      REKNIR_API_URL: http://backend:8000
+      APP_URL: http://${APP_HOST:-localhost}:${FRONTEND_PORT:-5173}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+    ports:
+      - "${MCP_PORT:-8090}:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped
 
 volumes:
   postgres_data:

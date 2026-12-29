@@ -41,6 +41,7 @@ reknir/
 │   │   ├── types/            # TypeScript typer
 │   │   └── App.tsx           # Huvudapplikation
 │   └── package.json
+├── mcp-server/               # MCP-server för AI-program (se mcp-server/README.md)
 ├── receipts/                 # Utläggskvitton
 ├── invoices/                 # Fakturabilagor
 ├── uploads/                  # Uppladdade filer (logotyper)
@@ -69,7 +70,7 @@ Under onboarding när ett företag skapas:
 2. Användaren skapar första räkenskapsåret: `POST /api/fiscal-years/`
 3. Användaren väljer om BAS-kontoplanen ska importeras:
    - **JA**: `POST /api/companies/{id}/seed-bas?fiscal_year_id={fy_id}`
-     - Systemet skapar 43 BAS-konton knutna till räkenskapsåret
+     - Systemet skapar 61 BAS-konton knutna till räkenskapsåret
      - Alla konton får `opening_balance = 0` och `current_balance = 0`
      - Standardkonton initialiseras automatiskt: `POST /api/companies/{id}/initialize-defaults`
      - Konteringsmallar skapas: `POST /api/companies/{id}/seed-templates`
@@ -148,7 +149,7 @@ som IB, så det som redan bokförts i det nya året ligger kvar.
 - `POST /api/companies/{id}/seed-bas?fiscal_year_id={fy_id}` - Importera BAS-kontoplan för specifikt räkenskapsår
 
 #### Kontoplan (BAS)
-- Import av BAS-kontoplan (svensk standard, 43 konton)
+- Import av BAS-kontoplan (svensk standard, 61 konton)
 - Kontohantering med typer baserade på BAS-strukturen:
   - **ASSET** (1xxx) - Tillgångar
   - **EQUITY_LIABILITY** (2xxx) - Eget kapital och skulder
@@ -227,6 +228,7 @@ Debet:  6xxx Kostnadskonton         [Netto per rad]
 Debet:  2641 Ingående moms 25%      [Moms]
 Kredit: 2440 Leverantörsskulder     [Total]
 ```
+Ett företag som inte är momsregistrerat får inte dra av momsen. Då läggs den på kostnadskontot (`cost_and_input_vat` i `invoice_service.py`, gäller även utlägg och bokslutets obetalda fakturor), och kundfakturor med moms avvisas.
 
 **Bokföring vid betalning:**
 ```
@@ -235,7 +237,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 ```
 
 **API Endpoints:**
-- `POST /api/supplier-invoices/` - Skapa leverantörsfaktura
+- `POST /api/supplier-invoices/` - Skapa leverantörsfaktura (409 om leverantören redan har en faktura med samma nummer, `allow_duplicate` sparar ändå)
 - `GET /api/supplier-invoices/{id}` - Hämta faktura
 - `POST /api/supplier-invoices/{id}/register` - Bokför
 - `POST /api/supplier-invoices/{id}/mark-paid` - Markera betald
@@ -467,6 +469,46 @@ Skrivverktyg öppnar befintliga formulär (InvoiceForm, VerificationForm, etc.) 
 
 **Routes:**
 - `/system-settings` — Systeminställningar (fliken "AI-assistent", admin)
+
+**Företagets förutsättningar för en AI:**
+`services/ai_context_service.py` och `GET /api/companies/{id}/ai-context` samlar bolagsform, moms, bokföringsmetod,
+räkenskapsår, låst period, standardkonton, obetalda fakturor, deadlines och reglerna i klartext (`rules`) för just det
+företaget. Chatten (`get_company_info`) och MCP-servern använder samma svar. En ny regel läggs in här, inte i en prompt.
+Ett personnummer (enskild firma) lämnas aldrig ut.
+
+**MCP-server (`mcp-server/`):**
+Låter AI-program som Claude, ChatGPT, Codex och Gemini läsa bokföringen och lägga förslag, över HTTP på `/mcp` eller med
+stdio. Eget paket och egen container, eftersom MCP-paketet kräver nyare beroenden än backend. Den gör allt genom
+REST-API:et med nyckeln eller inloggningen som följde med frågan och sparar inget. Verktygens scheman hålls enkla (`_plain` i
+`server.py`), eftersom programmen förstår olika delar av JSON Schema. Se `mcp-server/README.md` för anslutning,
+verktyg, guider och tester.
+
+**Inloggning för AI-program (`services/oauth_service.py`, `routers/oauth.py`, sidan `/oauth/authorize`):**
+OAuth 2.1 enligt MCP-standarden, för program som inte tar emot en nyckel (ChatGPT på webben, Gemini-appen). En
+administratör väljer företag och nivå, och då skapas ett vanligt bot-konto (`users.oauth_host` är satt). Nivån kan aldrig
+bli `full`. Avstängt tills en administratör slår på det under Användare (`ai_settings.programs_may_sign_in`), och
+fungerar bara när `APP_URL` är `https` eller `localhost`. Se `docs/AUTH_SETUP.md`.
+
+**Förslag (`services/proposal_service.py`, `/api/proposals`, sidan `/proposals`):**
+En AI lägger ett förslag och en person godkänner, ändrar eller avslår det. Inget bokförs före godkännandet.
+
+- Slag: `verification`, `supplier_invoice` (även ny leverantör och betalning), `customer_invoice` (även ny kund),
+  `payment`, `expense` och `reversal`. Innehållet beskrivs i `schemas/proposal.py`, med kontonummer i stället för id.
+- **Samma kod provkör och bokför.** `try_out` kör förslaget på riktigt och rullar tillbaka. Personen ser alltså exakt det
+  som bokförs. Därför gör tjänsterna (`invoicing_service`, `correction_service`, `expense_service`) aldrig `commit`: det
+  gör bara routern.
+- Godkännandet kör allt på nytt och jämför med ett fingeravtryck av det personen såg. Skiljer det sig blir det 409. Två
+  samtidiga godkännanden bokför en gång (`with_for_update`).
+- Bot-konton har en nivå: `read`, `propose` eller `full` (`dependencies.py`). Ingen nivå får godkänna, ändra eller avslå.
+- Personen ändrar ett steg i samma formulär som när posten läggs in för hand (`onSave` i formulären). AI:ns första version
+  sparas i `original_payload`.
+- Kvitton: `AttachmentLink` skapas vid godkännandet, så filen följer med till fakturan och verifikationen.
+  `/api/upload-links` ger en engångslänk (15 minuter, en fil) som öppnas utan inloggning på `/upload/:token`.
+
+**Köp från andra EU-länder (`services/reverse_charge.py`):**
+Leverantörsfakturor har `vat_type`: `domestic`, `eu_goods` eller `eu_services`. För EU-köp räknar Reknir ut momsen på
+2614/2624/2634 och 2645. Beloppet hamnar på 4515–4517 (varor, ruta 20) eller 4535–4537 (tjänster, ruta 21). Väljs ett annat
+kostnadskonto bokförs beloppet även där, med 4598 som motkonto.
 
 ### 14. Anläggningsregister
 Inventarier, datorer, bilar och maskiner med avskrivningsplan. Koden finns i `services/fixed_asset_service.py`

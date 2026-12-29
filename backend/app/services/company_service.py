@@ -25,6 +25,7 @@ from app.models.invoice import (
     SupplierInvoicePayment,
 )
 from app.models.posting_template import PostingTemplate, PostingTemplateLine
+from app.models.proposal import Proposal, ProposalAttachment, UploadLink
 from app.models.user import CompanyUser
 from app.models.verification import TransactionLine, Verification
 from app.models.year_end_closing import (
@@ -73,6 +74,9 @@ def delete_company(db: Session, company: Company) -> dict[str, int]:
     wipe(YearEndClosing, YearEndClosing.company_id == cid)
     wipe(FixedAssetDepreciation, FixedAssetDepreciation.asset_id.in_(sub(FixedAsset)))
     wipe(FixedAsset, FixedAsset.company_id == cid)
+    wipe(ProposalAttachment, ProposalAttachment.proposal_id.in_(sub(Proposal)))
+    wipe(Proposal, Proposal.company_id == cid)
+    wipe(UploadLink, UploadLink.company_id == cid)
     wipe(AttachmentLink, AttachmentLink.attachment_id.in_(sub(Attachment)))
     wipe(Attachment, Attachment.company_id == cid)
     wipe(TransactionLine, TransactionLine.verification_id.in_(sub(Verification)))

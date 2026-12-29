@@ -19,7 +19,14 @@ from app.models.verification import Verification
 from app.models.year_end_closing import ClosingStatus, YearEndClosing
 from app.schemas.company import CompanyCreate, CompanyResponse, CompanyUpdate
 from app.schemas.compliance import PeriodLockCreate, PeriodLockMoveBack, PeriodLockResponse, PeriodLockStatus
-from app.services import company_forms, company_service, deadline_service, default_account_service, ledger_service
+from app.services import (
+    ai_context_service,
+    company_forms,
+    company_service,
+    deadline_service,
+    default_account_service,
+    ledger_service,
+)
 from app.services.storage import LOGOS_DIR
 
 router = APIRouter()
@@ -269,6 +276,21 @@ async def get_deadlines(
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Company {company_id} not found")
     return [d.as_dict() for d in deadline_service.upcoming_deadlines(db, company)]
+
+
+@router.get("/{company_id}/ai-context")
+async def get_ai_context(
+    company_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """What an AI has to know before it works with the company's books: legal form, VAT,
+    accounting method, open period, accounts, deadlines and the rules that follow."""
+    await verify_company_access(company_id, current_user, db)
+    company = db.query(Company).filter(Company.id == company_id).first()
+    if not company:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Company {company_id} not found")
+    return ai_context_service.build(db, company)
 
 
 @router.get("/{company_id}/period-locks", response_model=PeriodLockStatus)

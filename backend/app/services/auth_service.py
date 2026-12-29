@@ -214,34 +214,47 @@ def generate_password(length: int = 16) -> str:
 # ==================== Service Account Functions ====================
 
 
+API_KEY_PREFIX = "rknr_"
+LAST_USED_PRECISION = timedelta(minutes=5)
+
+
 def generate_api_key() -> str:
     """Generate a prefixed API key using cryptographically secure random bytes"""
-    return f"rknr_{secrets.token_hex(32)}"
+    return f"{API_KEY_PREFIX}{secrets.token_hex(32)}"
 
 
 def hash_api_key(api_key: str) -> str:
-    """Hash an API key using bcrypt"""
-    return pwd_context.hash(api_key)
+    """Hash an API key for storage.
 
-
-def create_service_account(db: Session, full_name: str, owner_id: int) -> tuple[User, str]:
-    """Create a service account with an API key.
-
-    Returns the User object and the plaintext API key (shown once).
+    The key is 256 random bits, so it cannot be guessed from a plain SHA-256, and
+    the account is found with one indexed lookup. A slow hash like bcrypt is only
+    needed for passwords.
     """
-    api_key = generate_api_key()
-    short_id = uuid.uuid4().hex[:8]
+    return hashlib.sha256(api_key.encode()).hexdigest()
 
-    user = User(
-        email=f"sa-{short_id}@service.reknir.local",
+
+def new_service_account(full_name: str, owner_id: int, access_level: str) -> User:
+    """A service account that has not been saved and cannot be used yet."""
+    return User(
+        email=f"sa-{uuid.uuid4().hex[:8]}@service.reknir.local",
         hashed_password=get_password_hash(secrets.token_hex(32)),
         full_name=full_name,
         is_admin=False,
         is_active=True,
         is_service_account=True,
         owner_id=owner_id,
-        api_key_hash=hash_api_key(api_key),
+        access_level=access_level,
     )
+
+
+def create_service_account(db: Session, full_name: str, owner_id: int, access_level: str) -> tuple[User, str]:
+    """Create a service account with an API key.
+
+    Returns the User object and the plaintext API key (shown once).
+    """
+    api_key = generate_api_key()
+    user = new_service_account(full_name, owner_id, access_level)
+    user.api_key_hash = hash_api_key(api_key)
 
     db.add(user)
     db.commit()
@@ -250,23 +263,52 @@ def create_service_account(db: Session, full_name: str, owner_id: int) -> tuple[
     return user, api_key
 
 
-def authenticate_by_api_key(db: Session, api_key: str) -> User | None:
-    """Authenticate a service account by API key.
-
-    Iterates active service accounts and verifies the key against each hash.
-    Fine for small number of service accounts.
-    """
-    service_accounts = (
+def find_by_api_key(db: Session, api_key: str) -> User | None:
+    """The active service account a key belongs to."""
+    return (
         db.query(User)
-        .filter(User.is_service_account.is_(True), User.is_active.is_(True), User.api_key_hash.isnot(None))
-        .all()
+        .filter(
+            User.api_key_hash == hash_api_key(api_key),
+            User.is_service_account.is_(True),
+            User.is_active.is_(True),
+        )
+        .first()
     )
 
-    for sa in service_accounts:
+
+def authenticate_by_api_key(db: Session, api_key: str) -> User | None:
+    """Authenticate a service account by API key, also with a key from when they were stored with bcrypt.
+
+    Such a key is stored with SHA-256 the first time it is used here, and can
+    then be sent directly in the Authorization header.
+    """
+    user = find_by_api_key(db, api_key)
+    if user:
+        return user
+
+    old_accounts = db.query(User).filter(
+        User.is_service_account.is_(True), User.is_active.is_(True), User.api_key_hash.like("$2%")
+    )
+    for sa in old_accounts:
         if pwd_context.verify(api_key, sa.api_key_hash):
+            sa.api_key_hash = hash_api_key(api_key)
+            db.commit()
             return sa
 
     return None
+
+
+def note_api_key_use(db: Session, service_account: User) -> None:
+    """Remember when the account was last used, to within a few minutes so that reading does not write every time."""
+    now = datetime.utcnow()
+    last = service_account.api_key_last_used_at
+    if last and now - last < LAST_USED_PRECISION:
+        return
+    # not through the ORM object: this is neither a change of the account nor an entry for the audit log
+    db.query(User).filter(User.id == service_account.id).update(
+        {User.api_key_last_used_at: now, User.updated_at: User.updated_at}, synchronize_session=False
+    )
+    db.commit()
 
 
 def rotate_api_key(db: Session, service_account: User) -> str:

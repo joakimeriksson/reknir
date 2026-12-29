@@ -4,12 +4,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
-from app.models.company import AccountingBasis
+from app.models.company import AccountingBasis, Company
 from app.models.default_account import DefaultAccountType
 from app.models.fiscal_year import FiscalYear
-from app.models.invoice import Invoice, SupplierInvoice
+from app.models.invoice import Invoice, SupplierInvoice, SupplierInvoiceLine
 from app.models.verification import TransactionLine, Verification
-from app.services import default_account_service, ledger_service
+from app.services import default_account_service, ledger_service, reverse_charge
 
 
 def get_fiscal_year_for_date(db: Session, company_id: int, transaction_date: date) -> FiscalYear:
@@ -37,6 +37,20 @@ def get_fiscal_year_for_date(db: Session, company_id: int, transaction_date: dat
 
 ORE = Decimal("0.01")
 
+NOT_VAT_REGISTERED = (
+    "Företaget är inte momsregistrerat och får därför inte ta ut moms. Sätt momsen till 0 % på alla rader, "
+    "eller ändra momsregistreringen i företagets inställningar."
+)
+
+
+def cost_and_input_vat(company: Company, net: Decimal, vat: Decimal) -> tuple[Decimal, Decimal]:
+    """What a purchase costs and the VAT that can be deducted.
+
+    A company that is not registered for VAT may not deduct it (13 kap. ML), so
+    the VAT is part of the cost.
+    """
+    return (net, vat) if company.is_vat_registered else (net + vat, Decimal("0"))
+
 
 def _account_in_year(db: Session, account_id: int, fiscal_year: FiscalYear) -> Account | None:
     """The account a line points at, in the year of the verification.
@@ -53,6 +67,51 @@ def _account_in_year(db: Session, account_id: int, fiscal_year: FiscalYear) -> A
     return account_service.ensure_account(
         db, fiscal_year.company_id, fiscal_year.id, account.account_number, name=account.name
     )
+
+
+def _purchase_account(
+    db: Session, invoice: SupplierInvoice, line: SupplierInvoiceLine, fiscal_year: FiscalYear
+) -> Account:
+    """Where a line of a supplier invoice is booked: its own account, or the default for its kind."""
+    from app.services import account_service
+
+    if line.account_id:
+        return _account_in_year(db, line.account_id, fiscal_year)
+    number = reverse_charge.purchase_account(invoice.vat_type, line.vat_rate)
+    if number:
+        return account_service.ensure_account(db, invoice.company_id, fiscal_year.id, number)
+    account = default_account_service.get_default_account(
+        db, invoice.company_id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT
+    )
+    if not account:
+        raise ValueError("Standardkonto för kostnader saknas. Välj ett konto på raden eller ange ett standardkonto.")
+    return account
+
+
+def _book_reverse_charge(
+    db: Session,
+    verification: Verification,
+    invoice: SupplierInvoice,
+    fiscal_year: FiscalYear,
+    purchases: list[tuple[int, Decimal, Decimal]],
+) -> None:
+    """The Swedish VAT that the buyer accounts for on a purchase from another EU country."""
+    from app.services import account_service
+
+    if not reverse_charge.is_eu(invoice.vat_type) or not invoice.company.is_vat_registered:
+        return
+    for number, amount in reverse_charge.postings(invoice.vat_type, purchases):
+        account = account_service.ensure_account(db, invoice.company_id, fiscal_year.id, number)
+        db.add(
+            TransactionLine(
+                verification_id=verification.id,
+                account_id=account.id,
+                debit=max(amount, Decimal("0")),
+                credit=max(-amount, Decimal("0")),
+                description="Omvänd moms, inköp från EU",
+            )
+        )
+        account.current_balance = Decimal(account.current_balance or 0) + amount
 
 
 def _settle_rounding(db: Session, verification: Verification) -> None:
@@ -176,7 +235,7 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
             vat_account.current_balance -= vat_amount
 
     _settle_rounding(db, verification)
-    db.commit()
+    db.flush()
     db.refresh(verification)
     return verification
 
@@ -324,7 +383,7 @@ def create_invoice_payment_verification(
         receivables_account.current_balance -= paid_amount
 
     _settle_rounding(db, verification)
-    db.commit()
+    db.flush()
     db.refresh(verification)
     return verification
 
@@ -336,7 +395,7 @@ def create_supplier_invoice_verification(
     Create automatic verification when supplier invoice is registered
 
     Debit:  6xxx Expense accounts (from invoice lines)
-    Debit:  2640 Ingående moms (input VAT)
+    Debit:  2640 Ingående moms (input VAT, part of the cost if the company is not VAT registered)
     Credit: 2440 Leverantörsskulder (accounts payable)
     """
 
@@ -363,33 +422,24 @@ def create_supplier_invoice_verification(
 
     # Debit: Expense accounts (from invoice lines)
     total_vat = Decimal("0")
+    purchases: list[tuple[int, Decimal, Decimal]] = []
 
     for line in supplier_invoice.supplier_invoice_lines:
-        # Expense account - use line's account or default
-        if line.account_id:
-            account = _account_in_year(db, line.account_id, fiscal_year)
-        else:
-            # Get default expense account
-            account = default_account_service.get_default_account(
-                db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT
-            )
+        account = _purchase_account(db, supplier_invoice, line, fiscal_year)
+        purchases.append((account.account_number, line.net_amount, line.vat_rate))
 
-            if not account:
-                raise ValueError(
-                    "Default expense account not configured. Please configure default accounts or import BAS accounts."
-                )
-
+        cost, vat = cost_and_input_vat(supplier_invoice.company, line.net_amount, line.vat_amount)
         debit_line = TransactionLine(
             verification_id=verification.id,
             account_id=account.id,
-            debit=line.net_amount,
+            debit=cost,
             credit=Decimal("0"),
             description=line.description,
         )
         db.add(debit_line)
-        account.current_balance += line.net_amount  # Expense increases account balance
+        account.current_balance += cost  # Expense increases account balance
 
-        total_vat += line.vat_amount
+        total_vat += vat
 
     # Debit: Input VAT
     if total_vat > 0:
@@ -409,6 +459,8 @@ def create_supplier_invoice_verification(
             )
             db.add(vat_line)
             vat_account.current_balance += total_vat
+
+    _book_reverse_charge(db, verification, supplier_invoice, fiscal_year, purchases)
 
     # Credit: Accounts payable
     payables_account = default_account_service.get_default_account(
@@ -431,7 +483,7 @@ def create_supplier_invoice_verification(
     payables_account.current_balance -= supplier_invoice.total_amount
 
     _settle_rounding(db, verification)
-    db.commit()
+    db.flush()
     db.refresh(verification)
     return verification
 
@@ -482,31 +534,26 @@ def create_supplier_invoice_payment_verification(
         # Cash method: Debit expense and VAT accounts (proportionally for partial payments)
         payment_ratio = paid_amount / supplier_invoice.total_amount
         total_proportional_vat = Decimal("0")
+        purchases: list[tuple[int, Decimal, Decimal]] = []
 
         for line in supplier_invoice.supplier_invoice_lines:
             proportional_net = (line.net_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
             proportional_vat = (line.vat_amount * payment_ratio).quantize(ORE, rounding=ROUND_HALF_UP)
-            total_proportional_vat += proportional_vat
+            cost, vat = cost_and_input_vat(supplier_invoice.company, proportional_net, proportional_vat)
+            total_proportional_vat += vat
 
-            # Expense account - use line's account or default
-            if line.account_id:
-                account = _account_in_year(db, line.account_id, fiscal_year)
-            else:
-                account = default_account_service.get_default_account(
-                    db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT
-                )
-                if not account:
-                    raise ValueError("Default expense account not configured.")
+            account = _purchase_account(db, supplier_invoice, line, fiscal_year)
+            purchases.append((account.account_number, proportional_net, line.vat_rate))
 
             debit_line = TransactionLine(
                 verification_id=verification.id,
                 account_id=account.id,
-                debit=proportional_net,
+                debit=cost,
                 credit=Decimal("0"),
                 description=line.description,
             )
             db.add(debit_line)
-            account.current_balance += proportional_net
+            account.current_balance += cost
 
         # Debit: Input VAT (proportional)
         if total_proportional_vat > 0:
@@ -524,6 +571,8 @@ def create_supplier_invoice_payment_verification(
                 )
                 db.add(vat_line)
                 vat_account.current_balance += total_proportional_vat
+
+        _book_reverse_charge(db, verification, supplier_invoice, fiscal_year, purchases)
     else:
         # Accrual method: Debit accounts payable
         payables_account = default_account_service.get_default_account(
@@ -572,6 +621,6 @@ def create_supplier_invoice_payment_verification(
     bank_account.current_balance -= paid_amount
 
     _settle_rounding(db, verification)
-    db.commit()
+    db.flush()
     db.refresh(verification)
     return verification

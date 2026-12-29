@@ -28,6 +28,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.fixed_asset import FixedAsset
 from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
 from app.models.posting_template import PostingTemplate
+from app.models.proposal import Proposal
 from app.models.user import CompanyUser, User
 from app.models.verification import Verification
 from app.models.year_end_closing import YearEndAdjustment, YearEndClosing
@@ -37,7 +38,18 @@ logger = logging.getLogger(__name__)
 current_user_email: ContextVar[str | None] = ContextVar("audit_user_email", default=None)
 _suppressed: ContextVar[bool] = ContextVar("audit_suppressed", default=False)
 
-IGNORED_ATTRS = {"updated_at", "created_at", "current_balance", "hashed_password", "api_key_hash", "pdf_path"}
+IGNORED_ATTRS = {
+    "updated_at",
+    "created_at",
+    "current_balance",
+    "hashed_password",
+    "api_key_hash",
+    "pdf_path",
+    # of a proposal: follows from the payload, which is logged
+    "preview",
+    "content_hash",
+    "original_payload",
+}
 
 TRACKED = (
     Verification,
@@ -60,6 +72,7 @@ TRACKED = (
     FixedAsset,
     YearEndClosing,
     YearEndAdjustment,
+    Proposal,
 )
 
 
@@ -95,6 +108,8 @@ def _label(target) -> str:
         return target.label
     if isinstance(target, YearEndClosing):
         return f"bokslut räkenskapsår {target.fiscal_year_id}"
+    if isinstance(target, Proposal):
+        return f"förslag {target.id}: {target.title}"[:200]
     if isinstance(target, PeriodLock):
         return f"låst t.o.m. {target.locked_through}" + (f" ({target.note})" if target.note else "")
     if isinstance(target, VerificationGapExplanation):

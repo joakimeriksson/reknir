@@ -6,6 +6,7 @@ interface PydanticValidationError {
 
 export interface ApiErrorResponse {
   response?: {
+    status?: number
     data?: {
       detail?: string | PydanticValidationError[]
     }

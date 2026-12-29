@@ -26,6 +26,7 @@ from app.schemas.user import (
     ServiceAccountCreate,
     ServiceAccountCreated,
     ServiceAccountResponse,
+    ServiceAccountUpdate,
     Token,
     UserCreate,
     UserResponse,
@@ -491,24 +492,42 @@ async def create_service_account_endpoint(
     data: ServiceAccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ):
     """Admin: Create a service account. The API key is returned once — store it securely."""
-    user, api_key = create_service_account(db, full_name=data.full_name, owner_id=admin.id)
-    return ServiceAccountCreated(
-        id=user.id,
-        full_name=user.full_name,
-        email=user.email,
-        is_admin=user.is_admin,
-        is_active=user.is_active,
-        is_service_account=user.is_service_account,
-        owner_id=user.owner_id,
-        created_at=user.created_at,
-        api_key=api_key,
+    user, api_key = create_service_account(
+        db, full_name=data.full_name, owner_id=admin.id, access_level=data.access_level
     )
+    return ServiceAccountCreated(**ServiceAccountResponse.model_validate(user).model_dump(), api_key=api_key)
 
 
 @router.get("/service-accounts", response_model=list[ServiceAccountResponse])
 async def list_service_accounts(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     """Admin: List all service accounts."""
-    return db.query(User).filter(User.is_service_account.is_(True)).all()
+    return db.query(User).filter(User.is_service_account.is_(True)).order_by(User.id).all()
+
+
+def _get_service_account(db: Session, service_account_id: int) -> User:
+    sa = db.query(User).filter(User.id == service_account_id, User.is_service_account.is_(True)).first()
+    if not sa:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service account not found")
+    return sa
+
+
+@router.patch("/service-accounts/{service_account_id}", response_model=ServiceAccountResponse)
+async def update_service_account(
+    service_account_id: int,
+    data: ServiceAccountUpdate,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin: Change what a service account may do. Applies to the current key at once."""
+    sa = _get_service_account(db, service_account_id)
+    if sa.oauth_host and data.access_level == "full":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Ett AI-program som loggar in kan bara läsa och föreslå."
+        )
+    sa.access_level = data.access_level
+    db.commit()
+    db.refresh(sa)
+    return sa
 
 
 @router.delete("/service-accounts/{service_account_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -516,9 +535,7 @@ async def deactivate_service_account(
     service_account_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ):
     """Admin: Deactivate a service account."""
-    sa = db.query(User).filter(User.id == service_account_id, User.is_service_account.is_(True)).first()
-    if not sa:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service account not found")
+    sa = _get_service_account(db, service_account_id)
     sa.is_active = False
     db.commit()
 
@@ -528,8 +545,10 @@ async def rotate_service_account_key(
     service_account_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ):
     """Admin: Rotate the API key for a service account. Returns the new key once."""
-    sa = db.query(User).filter(User.id == service_account_id, User.is_service_account.is_(True)).first()
-    if not sa:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service account not found")
+    sa = _get_service_account(db, service_account_id)
+    if sa.oauth_host:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Ett AI-program som loggar in har ingen nyckel."
+        )
     new_key = rotate_api_key(db, sa)
     return {"api_key": new_key}

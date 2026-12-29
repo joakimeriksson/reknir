@@ -1,10 +1,11 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { X } from 'lucide-react'
 import { supplierInvoiceApi, attachmentApi } from '@/services/api'
 import AttachmentManager from '@/components/AttachmentManager'
 import AccountCombobox from '@/components/forms/AccountCombobox'
-import type { Supplier, Account, InvoiceLine, EntityAttachment } from '@/types'
-import { getErrorMessage } from '@/utils/errors'
+import type { Supplier, Account, InvoiceLine, EntityAttachment, SupplierInvoiceCreateData, SupplierVatType } from '@/types'
+import { getErrorMessage, type ApiErrorResponse } from '@/utils/errors'
+import { useCompany } from '@/contexts/CompanyContext'
 
 // ============================================================================
 // Types & Interfaces
@@ -17,6 +18,7 @@ export interface SupplierInvoiceInitialData {
   dueDate?: string
   ocrNumber?: string
   reference?: string
+  vatType?: SupplierVatType
   lines?: Partial<InvoiceLine>[]
   pendingAttachmentIds?: number[]
 }
@@ -28,6 +30,8 @@ export interface SupplierInvoiceFormProps {
   onSuccess: () => void
   onCancel: () => void
   initialData?: SupplierInvoiceInitialData
+  // Takes the filled in form instead of creating an invoice, e.g. to save it in a proposal
+  onSave?: (data: SupplierInvoiceCreateData, attachmentIds: number[]) => Promise<void>
   renderFooter?: (props: {
     onSubmit: () => void
     onCancel: () => void
@@ -42,20 +46,13 @@ export interface SupplierInvoiceFormProps {
 // Helper Functions
 // ============================================================================
 
-function calculateLineTotal(line: InvoiceLine) {
-  const net = line.quantity * line.unit_price
-  const vat = net * (line.vat_rate / 100)
-  return net + vat
-}
-
-function calculateTotals(lines: InvoiceLine[]) {
+function calculateTotals(lines: InvoiceLine[], sellerChargesVat: boolean) {
   let totalNet = 0
   let totalVat = 0
   lines.forEach(line => {
     const net = line.quantity * line.unit_price
-    const vat = net * (line.vat_rate / 100)
     totalNet += net
-    totalVat += vat
+    if (sellerChargesVat) totalVat += net * (line.vat_rate / 100)
   })
   return { totalNet, totalVat, totalAmount: totalNet + totalVat }
 }
@@ -71,16 +68,20 @@ export default function SupplierInvoiceForm({
   onSuccess,
   onCancel,
   initialData,
+  onSave,
   renderFooter,
   onAttachmentsChange,
   onAttachmentClick,
 }: SupplierInvoiceFormProps) {
+  const { selectedCompany } = useCompany()
+  const vatRegistered = selectedCompany?.is_vat_registered ?? true
   const [supplierId, setSupplierId] = useState<number>(initialData?.supplierId || 0)
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState(initialData?.supplierInvoiceNumber || '')
   const [invoiceDate, setInvoiceDate] = useState(initialData?.invoiceDate || new Date().toISOString().split('T')[0])
   const [dueDate, setDueDate] = useState(initialData?.dueDate || '')
   const [ocrNumber, setOcrNumber] = useState(initialData?.ocrNumber || '')
   const [reference, setReference] = useState(initialData?.reference || '')
+  const [vatType, setVatType] = useState<SupplierVatType>(initialData?.vatType || 'domestic')
   const [lines, setLines] = useState<InvoiceLine[]>(
     initialData?.lines?.length
       ? initialData.lines.map(l => ({
@@ -102,14 +103,16 @@ export default function SupplierInvoiceForm({
     [accounts]
   )
 
-  // Update due date when supplier changes
+  // Update due date when supplier or invoice date changes, but keep the one the form was opened with
+  const dueDateFor = useRef(initialData?.dueDate ? `${supplierId} ${invoiceDate}` : null)
   useEffect(() => {
-    if (supplierId > 0) {
+    if (dueDateFor.current !== `${supplierId} ${invoiceDate}`) {
       const supplier = suppliers.find(s => s.id === supplierId)
       if (supplier) {
         const date = new Date(invoiceDate)
         date.setDate(date.getDate() + supplier.payment_terms_days)
         setDueDate(date.toISOString().split('T')[0])
+        dueDateFor.current = `${supplierId} ${invoiceDate}`
       }
     }
   }, [supplierId, invoiceDate, suppliers])
@@ -130,7 +133,7 @@ export default function SupplierInvoiceForm({
     setLines(newLines)
   }
 
-  const isValid = supplierId > 0 &&
+  const isValid = supplierId !== 0 &&
     supplierInvoiceNumber.trim() !== '' &&
     lines.every(l => l.description.trim() !== '')
 
@@ -153,24 +156,38 @@ export default function SupplierInvoiceForm({
     setSaving(true)
     setError(null)
 
+    const data: SupplierInvoiceCreateData = {
+      company_id: companyId,
+      supplier_id: supplierId,
+      supplier_invoice_number: supplierInvoiceNumber,
+      invoice_date: invoiceDate,
+      due_date: dueDate,
+      ocr_number: ocrNumber || undefined,
+      reference: reference || undefined,
+      vat_type: vatType,
+      supplier_invoice_lines: lines.map(line => ({
+        description: line.description,
+        quantity: line.quantity,
+        unit: line.unit,
+        unit_price: line.unit_price,
+        vat_rate: line.vat_rate,
+        account_id: line.account_id,
+      })),
+    }
+    const create = (allowDuplicate: boolean) =>
+      supplierInvoiceApi.create({ ...data, allow_duplicate: allowDuplicate })
+
     try {
-      const response = await supplierInvoiceApi.create({
-        company_id: companyId,
-        supplier_id: supplierId,
-        supplier_invoice_number: supplierInvoiceNumber,
-        invoice_date: invoiceDate,
-        due_date: dueDate,
-        ocr_number: ocrNumber || undefined,
-        reference: reference || undefined,
-        supplier_invoice_lines: lines.map(line => ({
-          description: line.description,
-          quantity: line.quantity,
-          unit: line.unit,
-          unit_price: line.unit_price,
-          vat_rate: line.vat_rate,
-          account_id: line.account_id,
-        })),
+      if (onSave) {
+        await onSave(data, pendingAttachmentIds)
+        return
+      }
+      const response = await create(false).catch((err: ApiErrorResponse) => {
+        if (err.response?.status !== 409) throw err
+        // the supplier already has an invoice with this number
+        return confirm(`${getErrorMessage(err)}\n\nVill du spara den här också?`) ? create(true) : null
       })
+      if (!response) return
       const newInvoiceId = response.data.id!
 
       // Link pending attachments to the new supplier invoice
@@ -187,7 +204,8 @@ export default function SupplierInvoiceForm({
     }
   }
 
-  const totals = calculateTotals(lines)
+  const fromEu = vatType !== 'domestic'
+  const totals = calculateTotals(lines, !fromEu)
 
   return (
     <div className="flex flex-col h-full">
@@ -282,6 +300,30 @@ export default function SupplierInvoiceForm({
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
             />
           </div>
+
+          {(vatRegistered || fromEu) && (
+            <div className="md:col-span-2">
+              <label htmlFor="supplier-invoice-vat-type" className="block text-sm font-medium text-gray-700 mb-2">
+                Säljarens land
+              </label>
+              <select
+                id="supplier-invoice-vat-type"
+                value={vatType}
+                onChange={(e) => setVatType(e.target.value as SupplierVatType)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="domestic">Sverige, eller faktura med svensk moms</option>
+                <option value="eu_goods">Annat EU-land, varor utan moms (omvänd moms)</option>
+                <option value="eu_services">Annat EU-land, tjänster utan moms (omvänd moms)</option>
+              </select>
+              {fromEu && (
+                <p className="text-sm text-gray-600 mt-2">
+                  Säljaren tar inte ut någon moms. Välj den svenska momssatsen på raderna, så räknar Reknir ut momsen
+                  och drar av den. Beloppet att betala ändras inte.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Invoice lines */}
@@ -301,7 +343,7 @@ export default function SupplierInvoiceForm({
             {lines.map((line, index) => (
               <div key={index} className="space-y-2 p-3 bg-gray-50 rounded">
                 <div className="grid grid-cols-12 gap-2 items-start">
-                  <div className="col-span-4">
+                  <div className="col-span-12 md:col-span-4">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Beskrivning *
                     </label>
@@ -314,7 +356,7 @@ export default function SupplierInvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-4 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Antal *
                     </label>
@@ -332,7 +374,7 @@ export default function SupplierInvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-1">
+                  <div className="col-span-3 md:col-span-1">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Enhet
                     </label>
@@ -344,7 +386,7 @@ export default function SupplierInvoiceForm({
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-5 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       À-pris *
                     </label>
@@ -362,7 +404,7 @@ export default function SupplierInvoiceForm({
                       required
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-8 md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Moms *
                     </label>
@@ -377,7 +419,7 @@ export default function SupplierInvoiceForm({
                       <option value={25}>25%</option>
                     </select>
                   </div>
-                  <div className="col-span-1">
+                  <div className="col-span-4 md:col-span-1">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       &nbsp;
                     </label>
@@ -407,7 +449,7 @@ export default function SupplierInvoiceForm({
                     />
                   </div>
                   <div className="col-span-12 md:col-span-6 text-right font-mono text-sm">
-                    Totalt: {calculateLineTotal(line).toLocaleString('sv-SE')} kr
+                    Totalt: {calculateTotals([line], !fromEu).totalAmount.toLocaleString('sv-SE')} kr
                   </div>
                 </div>
               </div>
@@ -422,13 +464,18 @@ export default function SupplierInvoiceForm({
             <span className="font-mono">{totals.totalNet.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
           <div className="flex justify-between text-sm mb-2">
-            <span>Moms:</span>
+            <span>{fromEu ? 'Moms på fakturan:' : 'Moms:'}</span>
             <span className="font-mono">{totals.totalVat.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
           <div className="flex justify-between text-lg font-bold border-t pt-2">
             <span>Totalt:</span>
             <span className="font-mono">{totals.totalAmount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}</span>
           </div>
+          {!vatRegistered && (
+            <p className="text-sm text-gray-600 mt-2">
+              Företaget är inte momsregistrerat. Fyll i momsen som på fakturan, så bokförs hela beloppet som kostnad.
+            </p>
+          )}
         </div>
 
         {/* Attachments */}

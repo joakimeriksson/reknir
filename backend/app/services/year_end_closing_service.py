@@ -63,6 +63,7 @@ from app.services import (
     fixed_asset_service,
     ledger_service,
     ne_mapping,
+    reverse_charge,
     tax_accounts,
     tax_rates,
 )
@@ -1546,7 +1547,11 @@ def cutoff_candidates(db: Session, company: Company, fiscal_year: FiscalYear) ->
                 "total_amount": _d(inv.total_amount),
                 "vat_amount": _d(inv.vat_amount),
                 "open_amount": open_amount,
-                "open_vat": _kr_ore(_d(inv.vat_amount) * open_amount / _d(inv.total_amount)),
+                "open_vat": (
+                    _kr_ore(_d(inv.vat_amount) * open_amount / _d(inv.total_amount))
+                    if company.is_vat_registered
+                    else ZERO
+                ),
                 "later_payments": [{"date": p.payment_date, "amount": _d(p.amount)} for p in later],
             }
         )
@@ -1557,16 +1562,36 @@ def _kr_ore(amount: Decimal) -> Decimal:
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, ratio: Decimal, customer: bool):
-    """Revenue/cost lines and VAT lines for a share (ratio) of an invoice, by account number."""
+def _deducted_input_vat(db: Session, verification_id: int) -> bool:
+    from app.models.verification import TransactionLine
+
+    return (
+        db.query(TransactionLine.id)
+        .join(Account, Account.id == TransactionLine.account_id)
+        .filter(TransactionLine.verification_id == verification_id, Account.account_number.between(2640, 2649))
+        .first()
+        is not None
+    )
+
+
+def _invoice_lines(
+    db: Session, company: Company, fiscal_year: FiscalYear, inv, ratio: Decimal, customer: bool, vat_is_cost: bool
+):
+    """Revenue/cost lines and VAT lines for a share (ratio) of an invoice, by account number.
+
+    ``vat_is_cost``: the VAT on a supplier invoice belongs to the cost, for a company that may not deduct it."""
     from app.models.default_account import DefaultAccountType
     from app.services import default_account_service
 
     net_by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
     vat_by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
     lines = inv.invoice_lines if customer else inv.supplier_invoice_lines
+    eu = not customer and not vat_is_cost and reverse_charge.is_eu(inv.vat_type)
+    purchases = []
     for line in lines:
         number = _account_number(db, line.account_id)
+        if number is None and eu:
+            number = reverse_charge.purchase_account(inv.vat_type, line.vat_rate)
         if number is None:
             if customer:
                 account = default_account_service.get_revenue_account_for_vat_rate(
@@ -1576,8 +1601,11 @@ def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, 
             else:
                 number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT, 6570)
         net_by_account[number] += _kr_ore(_d(line.net_amount) * ratio)
+        purchases.append((number, _kr_ore(_d(line.net_amount) * ratio), line.vat_rate))
         vat = _kr_ore(_d(line.vat_amount) * ratio)
-        if vat:
+        if vat and vat_is_cost and not customer:
+            net_by_account[number] += vat
+        elif vat:
             if customer:
                 account = default_account_service.get_vat_outgoing_account_for_rate(
                     db, company.id, fiscal_year.id, Decimal(str(float(line.vat_rate)))
@@ -1586,6 +1614,10 @@ def _invoice_lines(db: Session, company: Company, fiscal_year: FiscalYear, inv, 
             else:
                 vat_number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.VAT_INCOMING_25, 2640)
             vat_by_account[vat_number] += vat
+    if eu:
+        # all of it adds up to zero, so it can go with the VAT lines
+        for number, amount in reverse_charge.postings(inv.vat_type, purchases):
+            vat_by_account[number] += amount
     return net_by_account, vat_by_account
 
 
@@ -1621,7 +1653,8 @@ def book_cutoff(
             customer = c["kind"] == "customer"
             inv = db.get(Invoice if customer else SupplierInvoice, c["id"])
             ratio = c["open_amount"] / c["total_amount"]
-            nets, vats = _invoice_lines(db, company, fiscal_year, inv, ratio, customer)
+            vat_is_cost = not company.is_vat_registered
+            nets, vats = _invoice_lines(db, company, fiscal_year, inv, ratio, customer, vat_is_cost)
             lines = _cutoff_lines(nets, vats, c["open_amount"], receivable if customer else payable, customer)
             verification = ledger_service.post_verification(
                 db,
@@ -1653,7 +1686,9 @@ def book_cutoff(
                         "omfattar det datumet. Lägg upp året först."
                     )
                 share = _d(payment.amount) / c["total_amount"]
-                p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer)
+                # the correction reverses the payment as it was booked, also if VAT was deducted by mistake
+                payment_vat_is_cost = vat_is_cost and not _deducted_input_vat(db, payment.verification_id)
+                p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer, payment_vat_is_cost)
                 correction = [
                     PostingLine(line.account_number, debit=line.credit, credit=line.debit)
                     for line in _cutoff_lines(
@@ -1702,7 +1737,7 @@ def _cutoff_lines(
         lines += [PostingLine(n, credit=v) for n, v in sorted(vats.items())]
     else:
         lines = [PostingLine(n, debit=v) for n, v in sorted(nets.items())]
-        lines += [PostingLine(n, debit=v) for n, v in sorted(vats.items())]
+        lines += [PostingLine.signed(n, v) for n, v in sorted(vats.items())]
         lines.append(PostingLine(ledger_account, credit=amount))
     return lines
 
@@ -2834,9 +2869,11 @@ def plan_view(db: Session, company: Company, fiscal_year: FiscalYear, closing: Y
         for line in entry.lines:
             if line.account_number not in names and account_service.is_periodiseringsfond_account(line.account_number):
                 names[line.account_number] = f"Periodiseringsfond {fund_year(line.account_number, tax_year)}"
-    first = ledger_service.next_verification_number(db, company.id, series, fiscal_year.id)
+    first = ledger_service.upcoming_verification_number(db, company.id, series, fiscal_year.id)
     next_series = series_for_year(db, company.id, next_year.id) if next_year else "B"
-    next_first = ledger_service.next_verification_number(db, company.id, next_series, next_year.id) if next_year else 1
+    next_first = (
+        ledger_service.upcoming_verification_number(db, company.id, next_series, next_year.id) if next_year else 1
+    )
     next_names = dict(names)
     if next_year is not None:
         next_names.update({n: a.name for n, a in _accounts_by_number(db, next_year).items()})

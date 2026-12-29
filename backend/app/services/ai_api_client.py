@@ -32,7 +32,7 @@ class AIAPIClient:
     # --- Read operations ---
 
     async def get_company(self, company_id: int) -> dict:
-        return await self._get(f"/api/companies/{company_id}")
+        return await self._get(f"/api/companies/{company_id}/ai-context")
 
     async def list_fiscal_years(self, company_id: int) -> list:
         return await self._get("/api/fiscal-years/", params={"company_id": company_id})
@@ -55,6 +55,8 @@ class AIAPIClient:
         fiscal_year_id: int | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        search: str | None = None,
+        account_number: int | None = None,
     ) -> list:
         params = {"company_id": company_id}
         if fiscal_year_id:
@@ -63,6 +65,10 @@ class AIAPIClient:
             params["start_date"] = start_date
         if end_date:
             params["end_date"] = end_date
+        if search:
+            params["search"] = search
+        if account_number:
+            params["account_number"] = account_number
         return await self._get("/api/verifications/", params=params)
 
     async def get_verification(self, verification_id: int) -> dict:
@@ -116,10 +122,13 @@ class AIAPIClient:
             params["fiscal_year_id"] = fiscal_year_id
         return await self._get("/api/reports/income-statement", params=params)
 
-    async def get_vat_report(self, company_id: int, fiscal_year_id: int | None = None) -> dict:
-        params = {"company_id": company_id}
-        if fiscal_year_id:
-            params["fiscal_year_id"] = fiscal_year_id
+    async def get_vat_report(self, company_id: int, start_date: str, end_date: str) -> dict:
+        params = {
+            "company_id": company_id,
+            "start_date": start_date,
+            "end_date": end_date,
+            "exclude_vat_settlements": True,
+        }
         return await self._get("/api/reports/vat-report", params=params)
 
     async def list_posting_templates(self, company_id: int) -> list:

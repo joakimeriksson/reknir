@@ -97,6 +97,7 @@ class VerificationListItem(BaseModel):
     """Simplified verification for list views"""
 
     id: int
+    fiscal_year_id: int
     verification_number: int
     series: str
     transaction_date: date

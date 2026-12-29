@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -193,6 +194,10 @@ class SupplierInvoiceBase(BaseModel):
     ocr_number: str | None = None
     reference: str | None = None
     notes: str | None = None
+    vat_type: Literal["domestic", "eu_goods", "eu_services"] = Field(
+        "domestic",
+        description="eu_goods and eu_services: bought from another EU country without VAT, so the buyer calculates it",
+    )
 
 
 class SupplierInvoiceCreate(SupplierInvoiceBase):
@@ -201,6 +206,9 @@ class SupplierInvoiceCreate(SupplierInvoiceBase):
     company_id: int
     supplier_id: int
     supplier_invoice_lines: list[SupplierInvoiceLineCreate] = Field(..., min_length=1)
+    allow_duplicate: bool = Field(
+        False, description="Save the invoice even if the supplier already has one with the same invoice number"
+    )
 
     @field_validator("supplier_invoice_lines")
     @classmethod

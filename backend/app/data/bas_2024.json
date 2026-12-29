@@ -39,19 +39,31 @@
       "description": "Business account / checking account"
     },
     {
-      "account_number": 2013,
-      "name": "Överkursfond",
+      "account_number": 2010,
+      "name": "Eget kapital",
       "account_type": "equity_liability",
-      "description": "Share premium reserve"
+      "description": "Sole trader's equity"
+    },
+    {
+      "account_number": 2012,
+      "name": "Avräkning för skatter och avgifter",
+      "account_type": "equity_liability",
+      "description": "Sole trader's own tax and social fees paid from the business"
+    },
+    {
+      "account_number": 2013,
+      "name": "Övriga egna uttag",
+      "account_type": "equity_liability",
+      "description": "Sole trader's other withdrawals"
     },
     {
       "account_number": 2018,
       "name": "Övriga egna insättningar",
       "account_type": "equity_liability",
-      "description": "Tillskott av eget kapital från ägare"
+      "description": "Sole trader's deposits, for example private outlays for the business"
     },
     {
-      "account_number": 2050,
+      "account_number": 2081,
       "name": "Aktiekapital",
       "account_type": "equity_liability",
       "description": "Share capital"
@@ -87,6 +99,12 @@
       "description": "Output VAT, sales 25%"
     },
     {
+      "account_number": 2614,
+      "name": "Utgående moms omvänd betalningsskyldighet, 25%",
+      "account_type": "equity_liability",
+      "description": "Output VAT on purchases from the EU and other reverse charge, 25%"
+    },
+    {
       "account_number": 2621,
       "name": "Utgående moms, försäljning 12%",
       "account_type": "equity_liability",
@@ -105,16 +123,34 @@
       "description": "Input VAT"
     },
     {
+      "account_number": 2645,
+      "name": "Beräknad ingående moms på förvärv från utlandet",
+      "account_type": "equity_liability",
+      "description": "Input VAT on purchases from abroad, reverse charge"
+    },
+    {
+      "account_number": 2650,
+      "name": "Redovisningskonto för moms",
+      "account_type": "equity_liability",
+      "description": "VAT settlement account"
+    },
+    {
       "account_number": 2710,
       "name": "Personalskatt",
       "account_type": "equity_liability",
       "description": "Employer tax"
     },
     {
-      "account_number": 2730,
-      "name": "Avräkning för mervärdesskatt",
+      "account_number": 2890,
+      "name": "Övriga kortfristiga skulder",
       "account_type": "equity_liability",
-      "description": "VAT settlement account"
+      "description": "Other current liabilities, for example outlays to be paid back to employees"
+    },
+    {
+      "account_number": 2893,
+      "name": "Skulder till närstående personer, kortfristig del",
+      "account_type": "equity_liability",
+      "description": "Debt to the owner, for example private outlays for a limited company"
     },
     {
       "account_number": 2920,
@@ -154,21 +190,39 @@
     },
     {
       "account_number": 3105,
-      "name": "Försäljning tjänster utanför Sverige, omsättning inom EU",
+      "name": "Försäljning varor till land utanför EU",
       "account_type": "revenue",
-      "description": "Sale of services outside Sweden, turnover within EU"
+      "description": "Sale of goods to countries outside the EU"
     },
     {
       "account_number": 3106,
-      "name": "Försäljning tjänster utanför Sverige, omsättning utanför EU",
+      "name": "Försäljning varor till annat EU-land",
       "account_type": "revenue",
-      "description": "Sale of services outside Sweden, turnover outside EU"
+      "description": "Sale of goods to other EU countries"
+    },
+    {
+      "account_number": 3740,
+      "name": "Öres- och kronutjämning",
+      "account_type": "revenue",
+      "description": "Rounding"
     },
     {
       "account_number": 4000,
       "name": "Inköp varor och material",
       "account_type": "cost_goods",
       "description": "Purchase of goods and materials"
+    },
+    {
+      "account_number": 4515,
+      "name": "Inköp av varor från annat EU-land, 25%",
+      "account_type": "cost_goods",
+      "description": "Purchase of goods from other EU countries, 25%"
+    },
+    {
+      "account_number": 4535,
+      "name": "Inköp av tjänster från annat EU-land, 25%",
+      "account_type": "cost_goods",
+      "description": "Purchase of services from other EU countries, 25%"
     },
     {
       "account_number": 5010,
@@ -202,15 +256,15 @@
     },
     {
       "account_number": 6071,
-      "name": "Traktamente, utan skattefri del",
+      "name": "Representation, avdragsgill",
       "account_type": "cost_other",
-      "description": "Per diem, without tax-free part"
+      "description": "Entertainment, deductible"
     },
     {
       "account_number": 6072,
-      "name": "Traktamente, skattefri del",
+      "name": "Representation, ej avdragsgill",
       "account_type": "cost_other",
-      "description": "Per diem, tax-free part"
+      "description": "Entertainment, not deductible"
     },
     {
       "account_number": 6110,
@@ -219,16 +273,16 @@
       "description": "Office supplies"
     },
     {
-      "account_number": 6211,
-      "name": "Datakommunikation",
-      "account_type": "cost_other",
-      "description": "Data communication"
-    },
-    {
-      "account_number": 6230,
+      "account_number": 6212,
       "name": "Mobiltelefon",
       "account_type": "cost_other",
       "description": "Mobile phone"
+    },
+    {
+      "account_number": 6230,
+      "name": "Datakommunikation",
+      "account_type": "cost_other",
+      "description": "Data communication"
     },
     {
       "account_number": 6540,
@@ -265,6 +319,18 @@
       "name": "Löner till tjänstemän",
       "account_type": "cost_personnel",
       "description": "Salaries to salaried employees"
+    },
+    {
+      "account_number": 7321,
+      "name": "Skattefria traktamenten, Sverige",
+      "account_type": "cost_personnel",
+      "description": "Per diem, tax-free part"
+    },
+    {
+      "account_number": 7322,
+      "name": "Skattepliktiga traktamenten, Sverige",
+      "account_type": "cost_personnel",
+      "description": "Per diem, taxable part"
     },
     {
       "account_number": 7510,

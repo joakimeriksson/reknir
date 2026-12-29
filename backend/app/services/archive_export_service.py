@@ -165,7 +165,7 @@ _SUPPLIER_INVOICE_FIELDS = [
     "id", "supplier_id", "supplier_invoice_number", "our_invoice_number", "invoice_date", "due_date",
     "paid_date", "total_amount", "vat_amount", "net_amount", "status", "payment_status", "paid_amount",
     "ocr_number", "reference", "notes", "invoice_verification_id", "payment_verification_id",
-    "created_at", "updated_at",
+    "created_at", "updated_at", "vat_type",
 ]  # fmt: skip
 _PAYMENT_FIELDS = [
     "id", "payment_date", "amount", "verification_id", "bank_account_id", "reference", "notes", "created_at",
@@ -652,6 +652,7 @@ def export_archive(
                     is_service_account=bool(getattr(u, "is_service_account", False)),
                     owner_email=user_emails.get(getattr(u, "owner_id", None)),
                     api_key_hash=(getattr(u, "api_key_hash", None) if include_credentials else None),
+                    access_level=u.access_level,
                     created_at=u.created_at,
                     updated_at=u.updated_at,
                 )

@@ -6,6 +6,7 @@ This directory contains nginx configuration for production deployment.
 
 - **nginx.conf**: Main reverse proxy configuration
   - Routes `/api/*` → Backend (FastAPI on port 8000)
+  - Routes `/mcp` → MCP server (port 8080)
   - Routes `/*` → Frontend (built static files on port 80)
   - Includes rate limiting, security headers, and health checks
 
@@ -15,6 +16,7 @@ This directory contains nginx configuration for production deployment.
 
 - `http://yourdomain.com/` → Frontend React app
 - `http://yourdomain.com/api/` → Backend API
+- `http://yourdomain.com/mcp` → MCP server for AI clients, needs an API key
 - `http://yourdomain.com/docs` → FastAPI documentation
 - `http://yourdomain.com/health` → Health check endpoint
 

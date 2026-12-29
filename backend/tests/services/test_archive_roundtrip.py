@@ -366,6 +366,7 @@ def seeded(db_session, test_company_with_fiscal_year, test_customer, test_suppli
             is_service_account=True,
             owner_id=test_user.id,
             api_key_hash="sha256:deadbeef",
+            access_level="read",
         )
     )
     db_session.commit()
@@ -490,6 +491,7 @@ def test_export_verify_import_roundtrip(db_session, seeded, tmp_path, test_user)
     )
     imported_bot = target.query(User).filter(User.is_service_account.is_(True)).one()
     assert imported_bot.owner.email == "testuser@example.com" and imported_bot.api_key_hash == "sha256:deadbeef"
+    assert imported_bot.access_level == "read"  # a restore must not widen what a key may do
     assert target.query(BackupSchedule).one().max_backups == 14
     inv = target.query(Invoice).one()
     assert inv.invoice_verification.verification_number == 1

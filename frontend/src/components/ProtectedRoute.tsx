@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { rememberPage } from '../utils/returnTo';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -8,6 +9,8 @@ interface ProtectedRouteProps {
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const { isAuthenticated, isLoading } = useAuth();
+  // Someone who logs out has left the page on purpose
+  const wasLoggedIn = useRef(false);
 
   if (isLoading) {
     return (
@@ -21,9 +24,11 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   }
 
   if (!isAuthenticated) {
+    if (!wasLoggedIn.current) rememberPage();
     return <Navigate to="/login" replace />;
   }
 
+  wasLoggedIn.current = true;
   return <>{children}</>;
 };
 

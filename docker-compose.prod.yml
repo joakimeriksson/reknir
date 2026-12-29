@@ -59,8 +59,25 @@ services:
       - reknir-internal
     # Dockerfile.prod serves built static files via nginx
 
-  # Gateway - the stack's single entry point: routes / to the frontend and
-  # /api to the backend. The only published port (NGINX_PORT).
+  # Lets an AI read the books and make proposals, with a login or a key (see
+  # mcp-server/README.md). It answers at APP_URL/mcp and refuses other addresses.
+  mcp:
+    build: ./mcp-server
+    container_name: reknir-mcp
+    environment:
+      REKNIR_API_URL: http://backend:8000
+      APP_URL: ${APP_URL:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+    # No port exposure - accessed via nginx only
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - reknir-internal
+
+  # Gateway - the stack's single entry point: routes / to the frontend, /api to
+  # the backend and /mcp to the MCP server. The only published port (NGINX_PORT).
   nginx:
     image: nginx:alpine
     container_name: reknir-nginx
@@ -68,6 +85,7 @@ services:
       - "${NGINX_PORT:-80}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    # Not mcp: without it only /mcp is unavailable
     depends_on:
       - backend
       - frontend

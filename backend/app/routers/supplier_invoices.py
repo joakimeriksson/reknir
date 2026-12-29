@@ -1,5 +1,4 @@
 from datetime import date
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
@@ -7,16 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, verify_company_access
-from app.models.attachment import Attachment, AttachmentLink, AttachmentRole, EntityType
-from app.models.company import AccountingBasis, Company
+from app.models.attachment import Attachment, AttachmentLink, EntityType
 from app.models.customer import Supplier
 from app.models.fiscal_year import FiscalYear
 from app.models.invoice import (
     InvoiceStatus,
     PaymentStatus,
     SupplierInvoice,
-    SupplierInvoiceLine,
-    SupplierInvoicePayment,
 )
 from app.models.user import User
 from app.schemas.attachment import AttachmentLinkCreate, EntityAttachmentItem
@@ -27,33 +23,9 @@ from app.schemas.invoice import (
     SupplierInvoiceResponse,
     SupplierInvoiceUpdate,
 )
-from app.services.invoice_service import (
-    create_supplier_invoice_payment_verification,
-    create_supplier_invoice_verification,
-)
+from app.services import invoicing_service
 
 router = APIRouter()
-
-
-def _propagate_invoice_attachments_to_verification(db: Session, invoice_id: int, verification_id: int) -> None:
-    invoice_links = (
-        db.query(AttachmentLink)
-        .filter(
-            AttachmentLink.entity_type == EntityType.SUPPLIER_INVOICE,
-            AttachmentLink.entity_id == invoice_id,
-        )
-        .all()
-    )
-    for link in invoice_links:
-        db.add(
-            AttachmentLink(
-                attachment_id=link.attachment_id,
-                entity_type=EntityType.VERIFICATION,
-                entity_id=verification_id,
-                role=AttachmentRole.ORIGINAL,
-                sort_order=link.sort_order,
-            )
-        )
 
 
 @router.post("/", response_model=SupplierInvoiceResponse, status_code=status.HTTP_201_CREATED)
@@ -62,64 +34,16 @@ async def create_supplier_invoice(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a new supplier invoice (register incoming invoice)"""
+    """Create a new supplier invoice (register incoming invoice)
+
+    409 if the supplier already has an invoice with the same number, unless ``allow_duplicate``.
+    """
     # Verify user has access to this company
     await verify_company_access(invoice_data.company_id, current_user, db)
 
-    # Get next internal tracking number
-    last_invoice = (
-        db.query(SupplierInvoice)
-        .filter(SupplierInvoice.company_id == invoice_data.company_id)
-        .order_by(desc(SupplierInvoice.our_invoice_number))
-        .first()
-    )
-
-    next_number = (last_invoice.our_invoice_number + 1) if last_invoice and last_invoice.our_invoice_number else 1
-
-    # Calculate totals from lines
-    total_net = Decimal("0")
-    total_vat = Decimal("0")
-
-    invoice_lines_data = []
-    for line_data in invoice_data.supplier_invoice_lines:
-        net_amount = line_data.quantity * line_data.unit_price
-        vat_amount = net_amount * (line_data.vat_rate / 100)
-        total_amount = net_amount + vat_amount
-
-        total_net += net_amount
-        total_vat += vat_amount
-
-        invoice_lines_data.append(
-            {**line_data.model_dump(), "net_amount": net_amount, "vat_amount": vat_amount, "total_amount": total_amount}
-        )
-
-    # Create supplier invoice
-    invoice = SupplierInvoice(
-        company_id=invoice_data.company_id,
-        supplier_id=invoice_data.supplier_id,
-        supplier_invoice_number=invoice_data.supplier_invoice_number,
-        our_invoice_number=next_number,
-        invoice_date=invoice_data.invoice_date,
-        due_date=invoice_data.due_date,
-        ocr_number=invoice_data.ocr_number,
-        reference=invoice_data.reference,
-        notes=invoice_data.notes,
-        total_amount=total_net + total_vat,
-        vat_amount=total_vat,
-        net_amount=total_net,
-        status=InvoiceStatus.DRAFT,
-    )
-    db.add(invoice)
-    db.flush()
-
-    # Create invoice lines
-    for line_data in invoice_lines_data:
-        invoice_line = SupplierInvoiceLine(supplier_invoice_id=invoice.id, **line_data)
-        db.add(invoice_line)
-
+    invoice = invoicing_service.create_supplier_invoice(db, invoice_data)
     db.commit()
     db.refresh(invoice)
-
     return invoice
 
 
@@ -253,24 +177,9 @@ async def register_supplier_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status != InvoiceStatus.DRAFT:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is not in draft status")
-
-    # Get company accounting basis
-    company = db.query(Company).filter(Company.id == invoice.company_id).first()
-
-    # Create verification only for accrual method
-    if company.accounting_basis == AccountingBasis.ACCRUAL:
-        verification = create_supplier_invoice_verification(db, invoice)
-        invoice.invoice_verification_id = verification.id
-        _propagate_invoice_attachments_to_verification(db, invoice.id, verification.id)
-
-    # Update invoice status
-    invoice.status = InvoiceStatus.ISSUED  # Registered/posted
-
+    invoicing_service.register_supplier_invoice(db, invoice)
     db.commit()
     db.refresh(invoice)
-
     return invoice
 
 
@@ -300,62 +209,9 @@ async def mark_supplier_invoice_paid(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.payment_status == PaymentStatus.PAID:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already paid")
-
-    if invoice.status == InvoiceStatus.CANCELLED:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot pay cancelled invoice")
-
-    # Get company accounting basis
-    company = db.query(Company).filter(Company.id == invoice.company_id).first()
-
-    # Handle draft invoices based on accounting method
-    if invoice.status == InvoiceStatus.DRAFT:
-        if company.accounting_basis == AccountingBasis.ACCRUAL:
-            # Accrual: Create invoice verification first
-            verification = create_supplier_invoice_verification(db, invoice)
-            invoice.invoice_verification_id = verification.id
-            _propagate_invoice_attachments_to_verification(db, invoice.id, verification.id)
-        # Cash method: Just update status, no verification needed
-        invoice.status = InvoiceStatus.ISSUED
-
-    # Determine payment amount
-    paid_amount = payment.paid_amount if payment.paid_amount else (invoice.total_amount - invoice.paid_amount)
-
-    # Create payment verification with appropriate accounting method
-    payment_verification = create_supplier_invoice_payment_verification(
-        db, invoice, payment.paid_date, paid_amount, payment.bank_account_id, company.accounting_basis
-    )
-
-    if company.accounting_basis == AccountingBasis.CASH:
-        _propagate_invoice_attachments_to_verification(db, invoice.id, payment_verification.id)
-
-    # Create payment record for history
-    supplier_payment = SupplierInvoicePayment(
-        supplier_invoice_id=invoice.id,
-        payment_date=payment.paid_date,
-        amount=paid_amount,
-        verification_id=payment_verification.id,
-        bank_account_id=payment.bank_account_id,
-        reference=payment.reference,
-        notes=payment.notes,
-    )
-    db.add(supplier_payment)
-
-    # Update invoice (cached values for backwards compatibility)
-    invoice.paid_amount += paid_amount
-    invoice.paid_date = payment.paid_date
-    invoice.payment_verification_id = payment_verification.id
-
-    # Update payment status (status stays as ISSUED)
-    if invoice.paid_amount >= invoice.total_amount:
-        invoice.payment_status = PaymentStatus.PAID
-    else:
-        invoice.payment_status = PaymentStatus.PARTIALLY_PAID
-
+    invoicing_service.pay_supplier_invoice(db, invoice, payment)
     db.commit()
     db.refresh(invoice)
-
     return invoice
 
 

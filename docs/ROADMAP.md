@@ -70,6 +70,19 @@
   - Verifikationslista
   - Fakturalistor
   - Kontoutdrag
+- [ ] **Konton för försäljning utan moms**
+  - Standardkontot för 0 % moms är 3106, som är försäljning av varor till andra EU-länder (ruta 35). Momsfri försäljning
+    i Sverige hör hemma i ruta 42
+  - Momsrapporten har 3106 som momsfri och 3108 som momspliktig EU-försäljning. I BAS är det tvärtom
+- [ ] **Köp från utlandet**
+  - Tjänster och varor från länder utanför EU (ruta 22 och importmoms) bokförs för hand
+  - Varor från EU med kontantmetoden: momsen hör till perioden för leveransen eller fakturan, men bokförs när fakturan
+    betalas. Förslagen varnar för det
+- [ ] **Leverantörsfaktura utan valt konto**
+  - Raden hamnar på 6570, som heter Bankkostnader i BAS. Formuläret kallar det ”Övriga externa tjänster”
+- [ ] **Text om momsundantag på kundfakturor**
+  - Ett företag som är momsbefriat ska ange på fakturan att försäljningen är undantagen från momsplikt
+  - Tills dess kan texten skrivas i fältet Meddelande
 
 ### 1.3 Data & Säkerhet
 - [x] **Backup-funktionalitet** (v1.3.0)
@@ -124,6 +137,17 @@
   - Läser och analyserar bokföringsdata via verktyg
   - Föreslår konteringar och öppnar formulär med förpopulerade fält
   - Admin-konfigurerbar (modellval, systemprompt)
+
+- [x] **MCP-server för AI-program**
+  - Läser bokföringen med en egen behörighet per AI, och känner till bolagsform, moms och bokföringsmetod
+  - Guider för kvitto, leverantörsfaktura, kundfaktura, månadsavstämning och momskontroll
+  - [x] Förslag från AI:n som en person godkänner i Reknir, även köp från andra EU-länder
+  - [x] Fungerar med alla AI-program som kan skicka en nyckel, till exempel Claude, Codex och Gemini CLI
+  - [x] Inloggning med OAuth i stället för en nyckel, som ChatGPT på webben och Gemini-appen kräver
+  - [ ] Client ID Metadata Documents, som ska ersätta den automatiska registreringen (DCR) i MCP-standarden. DCR finns
+    kvar i standarden till tidigast juli 2027, och Google kräver den. Reknir måste då hämta uppgifter från en adress
+    som programmet anger, vilket behöver skyddas mot att användas för att nå det egna nätverket
+  - [ ] Godkänna flera förslag på en gång
 
 - [ ] **OCR för leverantörsfakturor**
   - Automatisk läsning av fakturor

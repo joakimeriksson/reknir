@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Plus, Edit, Trash2, CheckCircle } from 'lucide-react'
 import { verificationApi, accountApi, aiApi } from '@/services/api'
 import type { VerificationListItem, Account, Verification, EntityAttachment } from '@/types'
@@ -57,6 +57,15 @@ export default function Verifications() {
       open()
     }
   }, [pendingForm, clearForm])
+
+  // "Bokför själv" under Förslag opens a new verification with the receipt
+  const { state } = useLocation()
+  useEffect(() => {
+    if (!state?.attachmentIds) return
+    setPendingAttachmentIds(state.attachmentIds)
+    setShowCreateModal(true)
+    navigate('.', { replace: true, state: null })
+  }, [state, navigate])
 
   // Search and filter state
   const [searchQuery, setSearchQuery] = useState('')
