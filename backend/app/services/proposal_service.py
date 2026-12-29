@@ -628,9 +628,9 @@ def _used_documents(db: Session, out: Outcome) -> list[str]:
     return [f"{v.series}{v.verification_number}" for v in rows]
 
 
-def _fingerprint(out: Outcome, already_booked: list[str]) -> str:
-    """Changes when what would be booked does, or when it may have been booked meanwhile. Not with the numbers it
-    would get, which depend on what came before."""
+def _fingerprint(out: Outcome, content_hash: str, already_booked: list[str]) -> str:
+    """Changes when the proposal or what would be booked does, or when it may have been booked meanwhile. Not with the
+    numbers it would get, which depend on what came before."""
     booked = [
         [
             v.transaction_date.isoformat(),
@@ -642,10 +642,12 @@ def _fingerprint(out: Outcome, already_booked: list[str]) -> str:
         for v in out.verifications
     ]
     steps = [[s["kind"], s["facts"]] for s in out.steps]
-    return hashlib.sha256(json.dumps([booked, steps, already_booked], ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps([content_hash, booked, steps, already_booked], ensure_ascii=False).encode()
+    ).hexdigest()
 
 
-def _preview(db: Session, out: Outcome, kind: str) -> dict:
+def _preview(db: Session, out: Outcome, kind: str, payload: BaseModel) -> dict:
     vat = _vat(out, kind)
     if _too_much_input_vat(out):
         out.warnings.append("Momsen är mer än 25 % av kostnaden")
@@ -679,7 +681,7 @@ def _preview(db: Session, out: Outcome, kind: str) -> dict:
         "checks": checks,
         "notes": notes,
         "problem": None,
-        "fingerprint": _fingerprint(out, [*duplicates, *sorted(used)]),
+        "fingerprint": _fingerprint(out, _hash(kind, payload, out.attachment_ids), [*duplicates, *sorted(used)]),
     }
 
 
@@ -693,7 +695,7 @@ def _run(db: Session, company: Company, kind: str, payload: BaseModel, attachmen
     except (ValueError, ledger_service.PeriodLockedError) as e:
         raise ProposalError(str(e)) from e
     db.flush()
-    return out, _preview(db, out, kind)
+    return out, _preview(db, out, kind, payload)
 
 
 @dataclass

@@ -519,6 +519,31 @@ def test_only_what_was_seen_is_approved(db_session, desk):
     assert booked(db_session, d.company_id) == []
 
 
+def test_the_customer_the_texts_and_the_documents_are_part_of_what_was_seen(db_session, desk):
+    """None of these change the accounts or the amounts."""
+    d = desk()
+    row = {"description": "Konsert", "quantity": 1, "unit_price": 8000, "vat_rate": 25}
+    sold = {"invoice_date": "2025-06-02", "due_date": "2025-07-02", "lines": [row]}
+    contacts = [Customer(company_id=d.company_id, name=name) for name in ("Kulturhuset", "Musikskolan")]
+    db_session.add_all(contacts)
+    db_session.commit()
+    first, second = (contact.id for contact in contacts)
+    receipt = d.upload()
+
+    for change in (
+        {"payload": {**sold, "customer_id": second}},
+        {"payload": {**sold, "customer_id": first, "lines": [{**row, "description": "Festival"}]}},
+        {"payload": {**sold, "customer_id": first, "message": "Tack för i fjol"}},
+        {"attachment_ids": [receipt]},
+    ):
+        proposal = d.propose("customer_invoice", {**sold, "customer_id": first})
+        seen = {"fingerprint": d.get(proposal)["preview"]["fingerprint"]}
+        d.change(proposal, **change)
+        assert "Läs igenom det igen" in d.act(proposal, "approve", seen, expect=409), change
+        d.act(proposal, "reject", {"note": "nästa"})
+    assert booked(db_session, d.company_id) == []
+
+
 def test_a_duplicate_booked_meanwhile_has_to_be_seen_first(db_session, desk):
     d = desk()
     receipt = d.upload()
