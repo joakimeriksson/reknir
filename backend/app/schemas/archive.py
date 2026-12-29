@@ -368,7 +368,7 @@ class DefaultAccountRow(ArchiveModel):
 
 
 class AttachmentLinkRow(ArchiveModel):
-    entity_type: str  # supplier_invoice | invoice | expense | verification
+    entity_type: str  # supplier_invoice | invoice | expense | verification | fiscal_year
     entity_id: int
     role: str
     sort_order: int

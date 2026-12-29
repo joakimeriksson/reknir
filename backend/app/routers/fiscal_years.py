@@ -2,11 +2,13 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_user_company_ids, verify_company_access
 from app.models.account import Account
+from app.models.attachment import AttachmentLink, EntityType
 from app.models.company import Company
 from app.models.fiscal_year import FiscalYear
 from app.models.user import User
@@ -172,8 +174,9 @@ def update_fiscal_year(
 def delete_fiscal_year(
     fiscal_year_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
 ):
-    """Delete a fiscal year (WARNING: will detach all associated verifications)"""
-    fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id).first()
+    """Delete a fiscal year and its chart of accounts. A year with verifications or documents is kept."""
+    # Locked, so that no document is saved on the year while it is deleted
+    fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == fiscal_year_id).with_for_update().first()
     if not fiscal_year:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Fiscal year {fiscal_year_id} not found")
 
@@ -192,11 +195,35 @@ def delete_fiscal_year(
             ),
         )
 
-    # Detach verifications (set fiscal_year_id to NULL)
-    db.query(Verification).filter(Verification.fiscal_year_id == fiscal_year_id).update({"fiscal_year_id": None})
+    # Before the documents: nobody should take those off a year that cannot be deleted anyway
+    if db.query(Verification.id).filter(Verification.fiscal_year_id == fiscal_year_id).first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{fiscal_year.label} har verifikationer och kan inte tas bort.",
+        )
 
-    db.delete(fiscal_year)
-    db.commit()
+    documents = (
+        db.query(AttachmentLink)
+        .filter(AttachmentLink.entity_type == EntityType.FISCAL_YEAR, AttachmentLink.entity_id == fiscal_year_id)
+        .count()
+    )
+    if documents:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{fiscal_year.label} har {documents} sparade dokument. Ta bort dem under Bokslut först.",
+        )
+
+    label = fiscal_year.label
+    try:
+        db.query(Account).filter(Account.fiscal_year_id == fiscal_year_id).delete(synchronize_session=False)
+        db.delete(fiscal_year)
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label} kan inte tas bort, för årets konton används av fakturor, utlägg eller standardkonton.",
+        ) from e
     return None
 
 

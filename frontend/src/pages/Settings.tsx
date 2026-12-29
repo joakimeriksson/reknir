@@ -164,7 +164,8 @@ export default function SettingsPage() {
     }
   }
 
-  const handleDeleteAttachment = async (id: number) => {
+  const handleDeleteAttachment = async (id: number, filename: string) => {
+    if (!confirm(`Radera ${filename} permanent? Filen går inte att få tillbaka.`)) return
     setDeletingAttachment(id)
     try {
       await attachmentApi.delete(id)
@@ -472,8 +473,6 @@ export default function SettingsPage() {
 
     if (accountCount > 0) {
       confirmMessage = `VARNING: Räkenskapsåret "${label}" har ${accountCount} konton som kommer att raderas permanent.\n\nÄr du säker på att du vill fortsätta?`
-    } else {
-      confirmMessage += ' Verifikationer kommer att kopplas loss.'
     }
 
     if (!confirm(confirmMessage)) {
@@ -485,9 +484,10 @@ export default function SettingsPage() {
       await fiscalYearApi.delete(fiscalYearId)
       showToast('Räkenskapsår raderat', 'success')
       await loadData()
+      if (selectedCompany) await loadFiscalYears(selectedCompany.id)
     } catch (error: any) {
       console.error('Failed to delete fiscal year:', error)
-      showToast('Kunde inte radera räkenskapsår', 'error')
+      showToast(getErrorMessage(error, 'Kunde inte radera räkenskapsår'), 'error')
     } finally {
       setLoading(false)
     }
@@ -1932,7 +1932,9 @@ export default function SettingsPage() {
             </div>
 
             <p className="text-gray-600 mb-4">
-              Bilagor som inte är kopplade till någon verifikation, faktura eller utlägg kan tas bort här.
+              Bilagor som inte är kopplade till någon verifikation, faktura, utlägg eller räkenskapsår kan tas bort här.
+              Dokument som tagits bort från ett räkenskapsår hamnar också här. Underlag och årsredovisningar ska sparas i
+              sju år, så kontrollera filen innan du raderar den.
             </p>
 
             {loadingAttachments ? (
@@ -1983,7 +1985,7 @@ export default function SettingsPage() {
                             </div>
                           </div>
                           <button
-                            onClick={() => handleDeleteAttachment(attachment.id)}
+                            onClick={() => handleDeleteAttachment(attachment.id, attachment.original_filename)}
                             disabled={deletingAttachment === attachment.id}
                             className="btn btn-danger btn-sm flex items-center gap-1 ml-3"
                           >

@@ -13,7 +13,7 @@ from app.models.invoice import Invoice, SupplierInvoice
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.attachment import AttachmentListItem, AttachmentResponse
-from app.services import attachment_service
+from app.services import attachment_service, audit_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -30,7 +30,12 @@ def check_attachment_has_closed_fiscal_year_links(db: Session, attachment_id: in
     links = db.query(AttachmentLink).filter(AttachmentLink.attachment_id == attachment_id).all()
 
     for link in links:
-        if link.entity_type == EntityType.VERIFICATION:
+        if link.entity_type == EntityType.FISCAL_YEAR:
+            fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == link.entity_id).first()
+            if fiscal_year and fiscal_year.is_closed:
+                return True
+
+        elif link.entity_type == EntityType.VERIFICATION:
             verification = db.query(Verification).filter(Verification.id == link.entity_id).first()
             if verification:
                 fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == verification.fiscal_year_id).first()
@@ -147,7 +152,7 @@ async def list_attachments(
         db.query(Attachment)
         .options(joinedload(Attachment.links))
         .filter(Attachment.company_id == company_id)
-        .order_by(Attachment.created_at.desc())
+        .order_by(Attachment.created_at.desc(), Attachment.id.desc())
         .limit(limit)
         .offset(offset)
         .all()
@@ -237,6 +242,13 @@ async def delete_attachment(
     attachment_service.delete_file(attachment.storage_filename)
 
     # Delete attachment record
+    audit_service.note(
+        db,
+        company_id=attachment.company_id,
+        table_name="attachments",
+        record_id=attachment.id,
+        summary=f"Bilaga raderad: {attachment.original_filename}",
+    )
     db.delete(attachment)
     db.commit()
 

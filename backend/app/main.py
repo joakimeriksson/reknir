@@ -19,6 +19,7 @@ from app.routers import (
     dashboard,
     default_accounts,
     expenses,
+    fiscal_year_documents,
     fiscal_years,
     fixed_assets,
     invitations,
@@ -79,6 +80,7 @@ app.include_router(dashboard.router)
 
 app.include_router(companies.router, prefix="/api/companies", tags=["companies"])
 app.include_router(fiscal_years.router, prefix="/api/fiscal-years", tags=["fiscal-years"])
+app.include_router(fiscal_year_documents.router, prefix="/api/fiscal-years", tags=["fiscal-year-documents"])
 app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
 app.include_router(verifications.router, prefix="/api/verifications", tags=["verifications"])
 app.include_router(posting_templates.router, prefix="/api/posting-templates", tags=["posting-templates"])
