@@ -23,6 +23,11 @@ MAX_ROWS = 1000
 VERIFICATION_NUMBER = re.compile(r"^\s*([A-Za-zÅÄÖåäö]+)\s*-?\s*(\d+)\s*$")
 
 
+def verification_number(v: dict, labels: dict[int, str]) -> dict:
+    """Always with the year, since the numbers start over every year. ``labels``: from ``year_labels``."""
+    return {"number": f"{v['series']}{v['verification_number']}", "fiscal_year": labels.get(v["fiscal_year_id"])}
+
+
 class Unreachable(ToolError):
     """Reknir did not answer."""
 
@@ -123,12 +128,19 @@ class Session:
             raise ToolError(f"Anslutningen gäller flera företag. Ange company_id: {listing}.")
         raise ToolError(f"Anslutningen har inget företag med id {company_id}. Välj bland: {listing}.")
 
-    async def fiscal_year(self, company: dict, label: str | None = None, at: date | None = None) -> dict:
-        """The year with this label, or the one with the date ``at`` (today when not given)."""
+    async def years(self, company: dict) -> list[dict]:
+        """The fiscal years, the earliest first."""
         years = await self.get("/api/fiscal-years/", company_id=company["id"])
         if not years:
             raise ToolError("Företaget har inget räkenskapsår. Det måste läggas upp i Reknir först.")
-        years.sort(key=lambda y: y["start_date"])
+        return sorted(years, key=lambda y: y["start_date"])
+
+    async def year_labels(self, company: dict) -> dict[int, str]:
+        return {year["id"]: year["label"] for year in await self.years(company)}
+
+    async def fiscal_year(self, company: dict, label: str | None = None, at: date | None = None) -> dict:
+        """The year with this label, or the one with the date ``at`` (today when not given)."""
+        years = await self.years(company)
         labels = ", ".join(y["label"] for y in years)
         if label is not None:
             for year in years:
@@ -148,23 +160,39 @@ class Session:
             "/api/accounts/", company_id=company["id"], fiscal_year_id=year["id"], active_only="false"
         )
 
-    async def verification(self, company: dict, year: dict, number: str) -> tuple[str, int]:
-        """The number as Reknir writes it, such as A12, and the id."""
+    async def verification(self, company: dict, number: str, label: str | None = None) -> tuple[str, dict, int]:
+        """The number as Reknir writes it, such as A12, its fiscal year and the id.
+
+        The numbers start over every year. One that is found in several is refused without the year, since it
+        could be the wrong verification that is read or reversed.
+        """
         parsed = VERIFICATION_NUMBER.match(number)
         if parsed is None:
             raise ToolError("Skriv numret med serie, till exempel A12.")
         wanted = parsed[1].upper() + str(int(parsed[2]))
-        found = await self.get(
-            "/api/verifications/", company_id=company["id"], fiscal_year_id=year["id"], search=wanted, limit=MAX_ROWS
+        years = await self.years(company) if label is None else [await self.fiscal_year(company, label)]
+        # One search for each year, since an answer has at most MAX_ROWS and starts with the latest
+        search = {"company_id": company["id"], "search": wanted, "limit": MAX_ROWS}
+        answers = await asyncio.gather(
+            *(self.get("/api/verifications/", **search, fiscal_year_id=year["id"]) for year in years)
         )
-        for v in found:
-            if f"{v['series'].upper()}{v['verification_number']}" == wanted:
-                return wanted, v["id"]
-        raise ToolError(
-            f"{wanted} finns inte i {year['label']}. Numren börjar om varje år, så pröva ett annat fiscal_year."
-        )
+        found = []
+        for year, rows in zip(years, answers, strict=True):
+            ids = [v["id"] for v in rows if f"{v['series'].upper()}{v['verification_number']}" == wanted]
+            found += [(year, i) for i in ids[:1]]
+        if len(found) > 1:
+            labels = ", ".join(year["label"] for year, _ in found)
+            raise ToolError(f"{wanted} finns i flera räkenskapsår: {labels}. Ange fiscal_year, så att det blir rätt.")
+        if not found and label is not None:
+            raise ToolError(
+                f"{wanted} finns inte i {label}. Numren börjar om varje år, så pröva ett annat fiscal_year."
+            )
+        if not found:
+            raise ToolError(f"{wanted} finns inte i företaget.")
+        return wanted, *found[0]
 
-    async def verification_numbers(self, ids: set[int | None]) -> dict[int, str]:
-        """Verification ids to numbers such as A12."""
+    async def verification_numbers(self, company: dict, ids: set[int | None]) -> dict[int, dict]:
+        """Verification ids to numbers such as A12, with the year each belongs to."""
         found = await self.get_all([f"/api/verifications/{i}" for i in sorted(i for i in ids if i)])
-        return {v["id"]: f"{v['series']}{v['verification_number']}" for v in found}
+        labels = await self.year_labels(company) if found else {}
+        return {v["id"]: verification_number(v, labels) for v in found}

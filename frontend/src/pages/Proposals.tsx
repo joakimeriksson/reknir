@@ -20,7 +20,7 @@ const TABS: { key: Tab; label: string; statuses: ProposalStatus[]; empty: string
 const FIRST_DOCUMENTS = 10
 
 function outcome(item: ProposalListItem): string | null {
-  if (item.status === 'approved') return item.verifications.length ? `Bokfört som ${item.verifications.join(', ')}` : null
+  if (item.status === 'approved') return item.verifications.length ? `Bokfört som ${item.verifications.map((v) => v.number).join(', ')}` : null
   const note = item.decision_note ? `: ${item.decision_note}` : ''
   if (item.status === 'rejected') return `Avslaget${note}`
   if (item.status === 'withdrawn') return `Tillbakadraget av AI:n${note}`

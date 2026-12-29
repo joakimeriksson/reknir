@@ -186,6 +186,7 @@ async def list_verifications(
     return [
         VerificationListItem(
             id=v.id,
+            fiscal_year_id=v.fiscal_year_id,
             verification_number=v.verification_number,
             series=v.series,
             transaction_date=v.transaction_date,

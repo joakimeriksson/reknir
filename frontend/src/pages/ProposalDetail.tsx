@@ -268,7 +268,7 @@ export default function ProposalDetail({ onDecided }: { onDecided: () => void })
               <p className="text-gray-900">
                 {STATUS[status].label} av <span className="font-semibold">{proposal.decided_by_name ?? 'okänd'}</span>,{' '}
                 {time(proposal.decided_at)}
-                {proposal.verifications.length > 0 && <>, bokfört som {proposal.verifications.join(', ')}</>}
+                {proposal.verifications.length > 0 && <>, bokfört som {proposal.verifications.map((v) => v.number).join(', ')}</>}
               </p>
               {proposal.decision_note && <p className="text-gray-700 mt-1">{proposal.decision_note}</p>}
             </div>

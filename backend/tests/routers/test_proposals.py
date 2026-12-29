@@ -204,7 +204,8 @@ def test_nothing_is_booked_until_a_person_approves(db_session, desk):
 
     done = d.approve(proposal)
     assert booked(db_session, d.company_id) == shown(proposal) == [{(5410, 400, 0), (2640, 100, 0), (1930, 0, 500)}]
-    assert (done["status"], done["decided_by_name"], done["verifications"]) == ("approved", "Test User", ["A1"])
+    assert (done["status"], done["decided_by_name"]) == ("approved", "Test User")
+    assert done["verifications"] == [{"number": "A1", "fiscal_year": "2025"}]
     record = done["preview"]["steps"][0]["record"]
     link = db_session.query(AttachmentLink).one()
     assert (link.attachment_id, link.entity_type.value, link.entity_id) == (receipt, "verification", record["id"])

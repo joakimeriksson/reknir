@@ -52,7 +52,7 @@ def _item(proposal: Proposal, preview: dict | None = None) -> dict:
         "has_document": bool(proposal.documents),
         "needs_document": proposal.kind in proposal_service.NEEDS_DOCUMENT,
         "created_by_name": _name(proposal.creator),
-        "verifications": [step["number"] for step in preview["steps"] if step.get("number")],
+        "verifications": [step for step in preview["steps"] if step.get("number")],
     }
 
 

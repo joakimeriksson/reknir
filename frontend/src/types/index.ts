@@ -215,6 +215,7 @@ export interface CashFlowReport {
 
 export interface VerificationListItem {
   id: number
+  fiscal_year_id: number
   verification_number: number
   series: string
   transaction_date: string
@@ -1439,7 +1440,7 @@ export interface ProposalListItem {
   created_at: string
   created_by_name?: string | null
   decision_note?: string | null
-  verifications: string[]
+  verifications: { number: string; fiscal_year: string | null }[]
 }
 
 export interface ProposalList {

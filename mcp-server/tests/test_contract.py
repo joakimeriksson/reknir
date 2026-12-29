@@ -254,6 +254,11 @@ def ask(key, question, mode="auto"):
     return asyncio.run(run())
 
 
+def which(verification) -> dict:
+    """What identifies a verification, as the tools give it and take it."""
+    return {name: verification[name] for name in ("number", "fiscal_year")}
+
+
 def result(key, tool, **arguments):
     return ask(key, lambda client: client.call_tool(tool, arguments))
 
@@ -423,16 +428,35 @@ def test_verifications(ab, refused):
     assert page["next_offset"] == 1 and len(page["verifications"]) == 1
 
     wrong = ab("search_verifications", query="Musikbutiken, fel konto")["verifications"]
-    linked = [ab("get_verification", number=v["number"]) for v in wrong]
-    assert {v.get("reversed_by") or v.get("reverses") for v in linked} == {v["number"] for v in wrong}
+    linked = [ab("get_verification", **which(v)) for v in wrong]
+    others = [v.get("reversed_by") or v.get("reverses") for v in linked]
+    assert sorted(others, key=str) == sorted((which(v) for v in wrong), key=str)
 
-    assert "Numren börjar om" in refused("get_verification", number="A999")
+    assert "A999 finns inte" in refused("get_verification", number="A999")
+    assert "Numren börjar om" in refused("get_verification", number="A999", fiscal_year=str(YEAR))
     assert "A12" in refused("get_verification", number="tolv")
     assert str(LAST_YEAR) in refused("get_verification", number="A1", fiscal_year="1999")
 
 
+def test_a_number_that_exists_in_two_years_needs_the_year(ab, claude):
+    """The numbers start over every year, so A1 alone could be the wrong verification to read or to reverse."""
+    (old,) = ab("search_verifications", fiscal_year=str(LAST_YEAR))["verifications"]
+    assert which(old) == {"number": "A1", "fiscal_year": str(LAST_YEAR)}
+    for tool, more in (("get_verification", {}), ("propose_reversal", {"reason": REASON})):
+        text = claude(tool, refused=True, number="A1", **more)
+        assert str(LAST_YEAR) in text and str(YEAR) in text and "Ange fiscal_year" in text
+    shown = [ab("get_verification", number="A1", fiscal_year=str(year)) for year in (LAST_YEAR, YEAR)]
+    assert [v["date"][:4] for v in shown] == [str(LAST_YEAR), str(YEAR)] and shown[0]["description"] == old[
+        "description"
+    ]
+    proposal = claude("propose_reversal", **which(old))
+    assert old["description"] in proposal["title"]
+    claude("withdraw_proposal", proposal_id=proposal["proposal_id"], note="Bara ett prov")
+
+
 def test_similar_bookings_show_the_usual_accounts(ab):
     found = ab("find_similar_bookings", text="Musikbutiken")
+    assert {v["fiscal_year"] for v in found["bookings"]} == {str(YEAR)}
     assert len(found["bookings"]) == 2  # not the one that was reversed
     assert {(a["account"][:4], a["side"], a["times"]) for a in found["accounts_used"]} == {
         ("5410", "debet", 2),
@@ -451,7 +475,7 @@ def test_invoices(world, ab):
     assert found["invoices"][0]["supplier"] == "Strängar AB" and found["left_to_pay"] == 250.0
     invoice = ab("get_invoice", kind="supplier", invoice_id=found["invoices"][0]["invoice_id"])
     assert invoice["lines"][0]["account"] == "5460 Förbrukningsmaterial" and invoice["vat"] == 50.0
-    booked = ab("get_verification", number=invoice["verification"])
+    booked = ab("get_verification", **invoice["verification"])
     assert "2440" in " ".join(row["account"] for row in booked["lines"])
 
     overdue = ab("search_invoices", kind="customer", status="overdue")["invoices"]
@@ -517,7 +541,7 @@ def test_vat_report(ab, refused):
 def test_documents(world, ab, refused):
     listed = ab("list_documents")["documents"]
     receipt = next(d for d in listed if d["document_id"] == world["receipt"]["id"])
-    booked = ab("get_verification", number=receipt["belongs_to"][0]["verification"])
+    booked = ab("get_verification", **receipt["belongs_to"][0]["verification"])
     assert booked["documents"][0]["document_id"] == receipt["document_id"]
     unused = ab("list_documents", unused=True)["documents"]
     assert [d["document_id"] for d in unused] == [world["unused"]["id"]]
@@ -613,7 +637,10 @@ def test_a_receipt_from_the_chat_to_the_books(claude, approve):
     approve(proposal["proposal_id"])
     done = claude("get_proposal", proposal_id=proposal["proposal_id"])
     assert done["status"] == "approved" and done["decided_by"] == "Test Person"
-    verification = claude("get_verification", number=done["steps"][0]["verification"])
+    verification = claude("get_verification", **done["steps"][0]["verification"])
+    proposals = claude("list_proposals", status="approved")["proposals"]
+    listed = next(p for p in proposals if p["proposal_id"] == proposal["proposal_id"])
+    assert listed["verifications"] == [which(verification)]
     assert booked(verification) == expected and verification["documents"][0]["document_id"] == document
 
 
@@ -731,7 +758,7 @@ def test_propose_reversal(claude, approve):
     wrong = next(v for v in found if v["amount"] == 500.0)
     proposal = claude(
         "propose_reversal",
-        number=wrong["number"],
+        **which(wrong),
         replacement={
             "transaction_date": wrong["date"],
             "description": "Musikbutiken, noter",
@@ -741,8 +768,8 @@ def test_propose_reversal(claude, approve):
     assert booked(proposal["steps"][0]) == [("5410", -400.0), ("2640", -100.0), ("1930", 500.0)]
     assert booked(proposal["steps"][1]) == [("4000", 500.0), ("1930", -500.0)]
     approve(proposal["proposal_id"])
-    assert claude("get_verification", number=wrong["number"])["reversed_by"]
-    assert "redan" in claude("propose_reversal", refused=True, number=wrong["number"])
+    assert claude("get_verification", **which(wrong))["reversed_by"]
+    assert "redan" in claude("propose_reversal", refused=True, **which(wrong))
 
 
 def test_what_is_wrong_with_a_proposal_reaches_the_ai(claude, refused):

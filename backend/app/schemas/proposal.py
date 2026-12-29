@@ -212,6 +212,11 @@ class ProposalDocument(BaseModel):
     created_at: datetime
 
 
+class BookedVerification(BaseModel):
+    number: str
+    fiscal_year: str | None = None
+
+
 class ProposalListItem(BaseModel):
     id: int
     kind: str
@@ -225,7 +230,7 @@ class ProposalListItem(BaseModel):
     created_at: datetime
     created_by_name: str | None = None
     decision_note: str | None = None
-    verifications: list[str] = []
+    verifications: list[BookedVerification] = []
 
 
 class ProposalList(BaseModel):

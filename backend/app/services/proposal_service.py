@@ -132,6 +132,7 @@ class Outcome:
         row = self.step("verification", title, verification.description, facts, edit=edit, record=verification)
         if not self.trial:
             row["number"] = f"{verification.series}{verification.verification_number}"
+            row["fiscal_year"] = verification.fiscal_year.label  # the numbers start over every year
         row["lines"] = [
             {
                 "account_number": line.account.account_number,

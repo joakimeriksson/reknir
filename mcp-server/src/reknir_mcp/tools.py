@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from reknir_mcp import guides
-from reknir_mcp.api import CREDENTIALS, MAX_ROWS, Reknir, Session
+from reknir_mcp.api import CREDENTIALS, MAX_ROWS, Reknir, Session, verification_number
 from reknir_mcp.documents import read_page
 
 CompanyId = Annotated[
@@ -29,6 +29,13 @@ CompanyId = Annotated[
 ]
 YearLabel = Annotated[
     str | None, Field(description="Räkenskapsårets namn i Reknir, till exempel 2026. Utelämnat: det pågående året.")
+]
+NumberYear = Annotated[
+    str | None,
+    Field(
+        description="Räkenskapsåret som numret hör till: fiscal_year bredvid numret i svaret där du såg det. Numren "
+        "börjar om varje år, så det behövs när numret finns i flera."
+    ),
 ]
 FromDate = Annotated[date | None, Field(description="Från och med, ÅÅÅÅ-MM-DD.")]
 ToDate = Annotated[date | None, Field(description="Till och med, ÅÅÅÅ-MM-DD.")]
@@ -89,9 +96,9 @@ def matches(text: str | None, *fields: Any) -> bool:
     return all(word in haystack for word in (text or "").casefold().split())
 
 
-def verification_row(v: dict) -> dict:
+def verification_row(v: dict, labels: dict[int, str]) -> dict:
     return {
-        "number": f"{v['series']}{v['verification_number']}",
+        **verification_number(v, labels),
         "date": v["transaction_date"],
         "description": v["description"],
         "amount": number(v["total_amount"]),
@@ -256,6 +263,7 @@ class ReadTools(Tools):
         r = self._session(ctx)
         company = await r.company(company_id)
         year = await r.fiscal_year(company, fiscal_year) if fiscal_year else None
+        labels = await r.year_labels(company)
         filters = {
             "company_id": company["id"],
             "fiscal_year_id": year and year["id"],
@@ -267,29 +275,28 @@ class ReadTools(Tools):
         if without_document:
             found = await r.get("/api/verifications/", **filters, limit=MAX_ROWS)
             missing = [v for v in found if not v["attachment_count"]]
-            rows = [verification_row(v) for v in missing[offset:]]
+            rows = [verification_row(v, labels) for v in missing[offset:]]
             note = "Bara de senaste 1 000 verifikationerna är genomsökta." if len(found) == MAX_ROWS else None
             return answer({"total": len(missing), **page(rows, limit, offset, "verifications"), "note": note})
         found = await r.get("/api/verifications/", **filters, limit=limit + 1, offset=offset)
-        return answer(page([verification_row(v) for v in found], limit, offset, "verifications"))
+        return answer(page([verification_row(v, labels) for v in found], limit, offset, "verifications"))
 
     @read_tool("Visa verifikation")
     async def get_verification(
         self,
         ctx: Context,
         number: Annotated[str, Field(description="Verifikationsnumret med serie, till exempel A12.")],
-        fiscal_year: YearLabel = None,
+        fiscal_year: NumberYear = None,
         company_id: CompanyId = None,
     ) -> str:
         """Hämta en verifikation med kontering, underlag och om den är rättad."""
         r = self._session(ctx)
         company = await r.company(company_id)
-        year = await r.fiscal_year(company, fiscal_year)
-        wanted, verification_id = await r.verification(company, year, number)
+        wanted, year, verification_id = await r.verification(company, number, fiscal_year)
         path = f"/api/verifications/{verification_id}"
         details, attachments = await r.get_all([path, f"{path}/attachments"])
         linked = await r.verification_numbers(
-            {details["reverses_verification_id"], details["reversed_by_verification_id"]}
+            company, {details["reverses_verification_id"], details["reversed_by_verification_id"]}
         )
         return answer(
             {
@@ -326,6 +333,7 @@ class ReadTools(Tools):
         # A corrected booking is no example to follow
         details = [d for d in details if not d["reverses_verification_id"] and not d["reversed_by_verification_id"]]
         details = details[:limit]
+        labels = await r.year_labels(company) if details else {}
         used: Counter = Counter()
         for d in details:
             used.update({(named(x), "debet" if number(x["debit"]) else "kredit") for x in d["transaction_lines"]})
@@ -335,7 +343,9 @@ class ReadTools(Tools):
                 "accounts_used": [
                     {"account": account, "side": side, "times": times} for (account, side), times in used.most_common()
                 ],
-                "bookings": [{**verification_row(d), "lines": line_rows(d["transaction_lines"])} for d in details],
+                "bookings": [
+                    {**verification_row(d, labels), "lines": line_rows(d["transaction_lines"])} for d in details
+                ],
                 "hint": None
                 if details
                 else "Inget liknande är bokfört. Utgå från guiden och kontoplanen, och fråga om du är osäker.",
@@ -431,7 +441,7 @@ class ReadTools(Tools):
         party, *accounts = await r.get_all([party_path.format(**invoice), *(f"/api/accounts/{i}" for i in account_ids)])
         account_names = {a["id"]: named(a) for a in accounts}
         booked = invoice["invoice_verification_id"]
-        numbers = await r.verification_numbers({booked, *(p["verification_id"] for p in invoice["payments"])})
+        numbers = await r.verification_numbers(company, {booked, *(p["verification_id"] for p in invoice["payments"])})
         if customer:
             head = {
                 "invoice_number": f"{invoice['invoice_series']}{invoice['invoice_number']}",
@@ -545,7 +555,7 @@ class ReadTools(Tools):
         shown = expenses[offset : offset + limit]
         ids = sorted({e["expense_account_id"] for e in shown if e["expense_account_id"]})
         accounts = {a["id"]: a for a in await r.get_all([f"/api/accounts/{i}" for i in ids])}
-        numbers = await r.verification_numbers({e["verification_id"] for e in shown})
+        numbers = await r.verification_numbers(company, {e["verification_id"] for e in shown})
         attachments = await r.get_all([f"/api/expenses/{e['id']}/attachments" for e in shown])
         rows = []
         for e, files in zip(shown, attachments, strict=True):
@@ -756,11 +766,11 @@ class ReadTools(Tools):
         ]
         shown = found[offset : offset + limit]
         numbers = await r.verification_numbers(
-            {link["entity_id"] for f in shown for link in f["links"] if link["entity_type"] == "verification"}
+            company, {link["entity_id"] for f in shown for link in f["links"] if link["entity_type"] == "verification"}
         )
         years = {}
         if any(link["entity_type"] == "fiscal_year" for f in shown for link in f["links"]):
-            years = {y["id"]: y["label"] for y in await r.get("/api/fiscal-years/", company_id=company["id"])}
+            years = await r.year_labels(company)
 
         def belongs_to(link: dict) -> dict:
             if link["entity_type"] == "verification":

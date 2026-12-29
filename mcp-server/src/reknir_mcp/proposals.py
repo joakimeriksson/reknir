@@ -19,9 +19,9 @@ from reknir_mcp.tools import (
     CompanyId,
     InvoiceKind,
     Limit,
+    NumberYear,
     Offset,
     Tools,
-    YearLabel,
     answer,
     line_rows,
     number,
@@ -161,7 +161,7 @@ def proposal_step(step: dict) -> dict:
     return {
         "step": step["title"],
         "what": step["lead"],
-        "verification": step.get("number"),
+        "verification": step.get("number") and {"number": step["number"], "fiscal_year": step.get("fiscal_year")},
         **{fact["label"]: fact["value"] for fact in step["facts"]},
         "lines": line_rows(lines) or None,
         "new_accounts": [line["account_number"] for line in lines if line["new_account"]] or None,
@@ -406,7 +406,7 @@ class ProposalTools(Tools):
         ctx: Context,
         number: Annotated[str, Field(description="Numret på verifikationen som är fel, till exempel A12.")],
         reason: Reason,
-        fiscal_year: YearLabel = None,
+        fiscal_year: NumberYear = None,
         replacement: Annotated[
             Replacement | None,
             Field(description="Hur det skulle ha bokförts. Utelämnat: verifikationen tas bara bort ur saldona."),
@@ -422,8 +422,7 @@ class ProposalTools(Tools):
         person har godkänt förslaget i Reknir."""
         r = self._session(ctx)
         company = await r.company(company_id)
-        year = await r.fiscal_year(company, fiscal_year)
-        _, verification_id = await r.verification(company, year, number)
+        _, _, verification_id = await r.verification(company, number, fiscal_year)
         payload = {
             "verification_id": verification_id,
             "transaction_date": transaction_date,
