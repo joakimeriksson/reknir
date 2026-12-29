@@ -397,7 +397,6 @@ def main():
         if len(sys.argv) < 3:
             print("Usage: python -m app.cli export-company <company_id> [output-path]")
             sys.exit(1)
-        from app.database import SessionLocal
         from app.services import archive_export_service, backup_service
 
         company_id = int(sys.argv[2])
@@ -456,7 +455,6 @@ def main():
         if len(sys.argv) < 3:
             print("Usage: python -m app.cli import-company <path-to-archive.zip>")
             sys.exit(1)
-        from app.database import SessionLocal
         from app.services import archive_import_service
 
         archive_path = Path(sys.argv[2])
