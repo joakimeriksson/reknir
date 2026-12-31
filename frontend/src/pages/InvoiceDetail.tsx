@@ -695,7 +695,7 @@ export default function InvoiceDetail() {
               </p>
               {invoice.invoice_verification_id && (
                 <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-800">
-                  <strong>OBS:</strong> Fakturan har en bokföringsverifikation. Makuleringen av fakturan påverkar inte den befintliga bokföringen.
+                  Fakturan är bokförd. Reknir rättar bokföringen med en ny verifikation. Har kunden redan fått fakturan behöver du normalt också skicka en kreditfaktura, och den får du göra utanför Reknir.
                 </div>
               )}
               <div className="p-3 bg-gray-50 rounded-lg">

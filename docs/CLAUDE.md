@@ -209,6 +209,8 @@ Kredit: 1510 Kundfordringar         [Belopp]
 - `GET /api/invoices/{id}` - Hämta faktura
 - `POST /api/invoices/{id}/send` - Färdigställ och bokför (skickar inget till kunden)
 - `POST /api/invoices/{id}/mark-paid` - Markera betald
+- `POST /api/invoices/{id}/cancel` - Makulera en obetald faktura. Är den bokförd vänds verifikationen med en ny,
+  daterad i dag (`invoicing_service.cancel`, gäller även leverantörsfakturor)
 - `GET /api/invoices/{id}/pdf` - Ladda ner PDF
 
 **Routes:**
@@ -241,6 +243,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 - `GET /api/supplier-invoices/{id}` - Hämta faktura
 - `POST /api/supplier-invoices/{id}/register` - Bokför
 - `POST /api/supplier-invoices/{id}/mark-paid` - Markera betald
+- `POST /api/supplier-invoices/{id}/cancel` - Makulera, som för kundfakturor
 - `POST /api/supplier-invoices/{id}/attachments` - Länka befintlig bilaga
 - `GET /api/supplier-invoices/{id}/attachments` - Lista bilagor
 - `DELETE /api/supplier-invoices/{id}/attachments/{attachment_id}` - Ta bort bilaga-länk

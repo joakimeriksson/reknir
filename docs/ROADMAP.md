@@ -80,6 +80,9 @@
     betalas. Förslagen varnar för det
 - [ ] **Leverantörsfaktura utan valt konto**
   - Raden hamnar på 6570, som heter Bankkostnader i BAS. Formuläret kallar det ”Övriga externa tjänster”
+- [ ] **Kreditfaktura**
+  - En faktura som kunden redan har fått ska normalt rättas med en kreditfaktura. Reknir kan makulera fakturan och rätta
+    bokföringen, men inte skapa kreditfakturan
 - [ ] **Text om momsundantag på kundfakturor**
   - Ett företag som är momsbefriat ska ange på fakturan att försäljningen är undantagen från momsplikt
   - Tills dess kan texten skrivas i fältet Meddelande

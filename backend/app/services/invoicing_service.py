@@ -32,7 +32,7 @@ from app.models.invoice import (
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.invoice import InvoiceCreate, MarkPaidRequest, SupplierInvoiceCreate
-from app.services import ledger_service, reverse_charge
+from app.services import correction_service, ledger_service, reverse_charge
 from app.services.attachment_service import ATTACHMENTS_DIR
 from app.services.invoice_service import (
     NOT_VAT_REGISTERED,
@@ -209,6 +209,32 @@ def _check_payable(invoice: Invoice | SupplierInvoice) -> None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already paid")
     if invoice.status == InvoiceStatus.CANCELLED:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot pay cancelled invoice")
+
+
+def cancel(db: Session, invoice: Invoice | SupplierInvoice, user: User | None) -> Verification | None:
+    """Cancel an invoice that nothing has been paid on. If it is booked, the verification is reversed.
+
+    Returns the reversal, or None when there was nothing to reverse: a draft, an invoice that the
+    cash method books when it is paid, or a verification that someone has already reversed.
+    """
+    if invoice.status == InvoiceStatus.CANCELLED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Fakturan är redan makulerad")
+    if invoice.payment_status != PaymentStatus.UNPAID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="En faktura med betalningar kan inte makuleras"
+        )
+    reversal = None
+    booked = db.get(Verification, invoice.invoice_verification_id) if invoice.invoice_verification_id else None
+    if booked is not None and booked.reversed_by_verification_id is None:
+        try:
+            reversal = correction_service.reverse(db, booked, user)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=f"Fakturan kan inte makuleras: {e}"
+            ) from e
+    invoice.status = InvoiceStatus.CANCELLED
+    db.flush()
+    return reversal
 
 
 def pay_invoice(db: Session, invoice: Invoice, payment: MarkPaidRequest) -> Verification:

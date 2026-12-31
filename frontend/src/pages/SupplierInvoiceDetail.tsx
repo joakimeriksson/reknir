@@ -509,7 +509,7 @@ export default function SupplierInvoiceDetail() {
               </p>
               {invoice.invoice_verification_id && (
                 <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-800">
-                  <strong>OBS:</strong> Fakturan har en bokföringsverifikation. Makuleringen av fakturan påverkar inte den befintliga bokföringen.
+                  Fakturan är bokförd. Reknir rättar bokföringen med en ny verifikation.
                 </div>
               )}
               <div className="p-3 bg-gray-50 rounded-lg">

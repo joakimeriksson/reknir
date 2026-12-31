@@ -261,7 +261,8 @@ async def cancel_invoice(
 
     Can only cancel invoices that are:
     - In DRAFT status (no accounting impact)
-    - In ISSUED status with UNPAID payment status
+    - In ISSUED status with UNPAID payment status. If the invoice is booked, its verification
+      is reversed with a new verification dated today
 
     Cannot cancel invoices that have received payments - these should be credited instead.
     """
@@ -272,19 +273,7 @@ async def cancel_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status == InvoiceStatus.CANCELLED:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already cancelled")
-
-    if invoice.payment_status != PaymentStatus.UNPAID:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot cancel invoice with payments. Create a credit note instead.",
-        )
-
-    # TODO: If invoice was ISSUED with accounting entries (accrual method),
-    # we should create reversing entries. For now, just mark as cancelled.
-    invoice.status = InvoiceStatus.CANCELLED
-
+    invoicing_service.cancel(db, invoice, current_user)
     db.commit()
     db.refresh(invoice)
 
