@@ -284,7 +284,7 @@ async def cancel_invoice(
 async def delete_invoice(
     invoice_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
-    """Delete an invoice (only if draft or cancelled)"""
+    """Delete an invoice (only a draft)"""
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Invoice {invoice_id} not found")
@@ -292,8 +292,11 @@ async def delete_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status not in [InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only delete draft or cancelled invoices")
+    if invoice.status != InvoiceStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bara utkast kan raderas. En makulerad faktura ligger kvar, så att numret inte används igen.",
+        )
 
     db.delete(invoice)
     db.commit()

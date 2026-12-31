@@ -931,6 +931,7 @@ Systemet använder en generell attachment-hantering för alla typer av bilagor:
 ### Fakturor
 - ❌ Kan inte redigera efter att den är betald
 - ✅ Kan redigera innan betalning
+- ❌ Bara utkast kan raderas. Makulerade fakturor ligger kvar, så att numret inte används igen
 
 ### Utlägg
 - ❌ Kan inte redigera efter bokföring (har verification_id)

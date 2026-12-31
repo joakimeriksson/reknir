@@ -188,3 +188,29 @@ def test_a_paid_or_cancelled_invoice_cannot_be_cancelled(books, kind):
     invoice = b.issued(kind)
     b.call("POST", f"{kind}/{invoice['id']}/cancel")
     b.call("POST", f"{kind}/{invoice['id']}/cancel", expect=400)
+
+
+# ---------------------------------------------------------------------------
+# deleting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_a_draft_can_be_deleted(books, kind):
+    b = books()
+    issued, cancelled, draft = b.issued(kind), b.issued(kind), b.draft(kind)
+    b.call("POST", f"{kind}/{cancelled['id']}/cancel")
+
+    b.call("DELETE", f"{kind}/{draft['id']}", expect=204)
+    for invoice in (issued, cancelled):
+        b.call("DELETE", f"{kind}/{invoice['id']}", expect=403)
+        assert b.call("GET", f"{kind}/{invoice['id']}")["id"] == invoice["id"]
+
+
+def test_the_number_of_a_cancelled_invoice_is_not_used_again(books):
+    b = books()
+    invoice = b.issued("invoices")
+    b.call("POST", f"invoices/{invoice['id']}/cancel")
+    b.call("DELETE", f"invoices/{invoice['id']}", expect=403)
+
+    assert b.draft("invoices")["invoice_number"] == invoice["invoice_number"] + 1
