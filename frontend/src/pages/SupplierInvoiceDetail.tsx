@@ -101,7 +101,7 @@ export default function SupplierInvoiceDetail() {
     try {
       await supplierInvoiceApi.markPaid(parseInt(invoiceId!), {
         paid_date: paidDate,
-        paid_amount: invoice!.total_amount,
+        paid_amount: invoice!.total_amount - invoice!.paid_amount,
         bank_account_id: bankAccount.id
       })
       await loadInvoice()
