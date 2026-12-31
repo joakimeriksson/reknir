@@ -18,6 +18,7 @@ import { useAttachmentPreviewController } from '@/hooks/useAttachmentPreviewCont
 import { useSortableTable } from '@/hooks/useSortableTable'
 import SortableHeader from '@/components/SortableHeader'
 import { useToast } from '@/contexts/ToastContext'
+import { getErrorMessage } from '@/utils/errors'
 
 export default function Invoices() {
   const navigate = useNavigate()
@@ -190,7 +191,7 @@ export default function Invoices() {
       setConfirmSendInvoice(null)
     } catch (error) {
       console.error('Failed to send invoice:', error)
-      showToast('Kunde inte färdigställa fakturan', 'error')
+      showToast(getErrorMessage(error, 'Kunde inte färdigställa fakturan'), 'error')
     } finally {
       setSendingInvoice(false)
     }
@@ -206,9 +207,9 @@ export default function Invoices() {
       setConfirmRegisterSupplierInvoice(null)
     } catch (error) {
       console.error('Failed to register supplier invoice:', error)
-      showToast(selectedCompany?.accounting_basis === 'accrual'
+      showToast(getErrorMessage(error, selectedCompany?.accounting_basis === 'accrual'
         ? 'Kunde inte bokföra leverantörsfakturan'
-        : 'Kunde inte registrera leverantörsfakturan', 'error')
+        : 'Kunde inte registrera leverantörsfakturan'), 'error')
     } finally {
       setRegisteringSupplierInvoice(false)
     }

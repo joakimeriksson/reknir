@@ -178,15 +178,15 @@ def issue_invoice(db: Session, invoice: Invoice, user: User, archive_pdf: bool =
     # Update status BEFORE generating PDF so it shows correct status
     invoice.status = InvoiceStatus.ISSUED
     invoice.sent_at = datetime.now()
-    pdf = _archive_pdf(db, invoice, company, user) if archive_pdf else None
-    if pdf:
-        _link_archived_pdf(db, pdf, EntityType.INVOICE, invoice.id)
-
+    # Book first: a PDF is a file on disk, and would be left there if the booking is refused
     verification = None
     if company.accounting_basis == AccountingBasis.ACCRUAL:
         verification = create_invoice_verification(db, invoice)
         invoice.invoice_verification_id = verification.id
-        if pdf:  # bokföringsunderlag
+    if archive_pdf:
+        pdf = _archive_pdf(db, invoice, company, user)
+        _link_archived_pdf(db, pdf, EntityType.INVOICE, invoice.id)
+        if verification:  # bokföringsunderlag
             _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification.id)
     db.flush()
     return verification

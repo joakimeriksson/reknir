@@ -725,6 +725,11 @@ Systemet använder default accounts för automatisk bokföring:
 - `REVENUE_0` - Intäkt utan moms (3100)
 - `EXPENSE_DEFAULT` - Standardkostnad (6570)
 
+Fakturor bokförs aldrig utan ett konto som behövs. Är inget standardkonto valt, eller saknas det valda kontot i årets
+kontoplan, bokförs ingenting och användaren får veta vad som ska väljas (`require_default_account`). Reknir lägger inte
+till kontot själv. En fakturaverifikation där debet och kredit skiljer sig vägras också (`_balance` i `invoice_service.py`).
+Ett `BookingError` blir svar 400 med texten till användaren.
+
 ## Arbetsflöden
 
 ### Workflow 1: Färdigställ kundfaktura

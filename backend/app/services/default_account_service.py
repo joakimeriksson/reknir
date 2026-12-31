@@ -6,6 +6,25 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.default_account import DefaultAccount, DefaultAccountType
+from app.models.fiscal_year import FiscalYear
+from app.services.ledger_service import BookingError
+
+# As on the page Kontoplan, under Standardkonton
+LABELS = {
+    DefaultAccountType.REVENUE_25: "Försäljning 25% moms",
+    DefaultAccountType.REVENUE_12: "Försäljning 12% moms",
+    DefaultAccountType.REVENUE_6: "Försäljning 6% moms",
+    DefaultAccountType.REVENUE_0: "Försäljning 0% moms (export)",
+    DefaultAccountType.VAT_OUTGOING_25: "Utgående moms 25%",
+    DefaultAccountType.VAT_OUTGOING_12: "Utgående moms 12%",
+    DefaultAccountType.VAT_OUTGOING_6: "Utgående moms 6%",
+    DefaultAccountType.VAT_INCOMING_25: "Ingående moms 25%",
+    DefaultAccountType.VAT_INCOMING_12: "Ingående moms 12%",
+    DefaultAccountType.VAT_INCOMING_6: "Ingående moms 6%",
+    DefaultAccountType.ACCOUNTS_RECEIVABLE: "Kundfordringar",
+    DefaultAccountType.ACCOUNTS_PAYABLE: "Leverantörsskulder",
+    DefaultAccountType.EXPENSE_DEFAULT: "Standardkostnadskonto",
+}
 
 
 def get_default_account(db: Session, company_id: int, fiscal_year_id: int, account_type: str) -> Account | None:
@@ -37,6 +56,53 @@ def get_default_account(db: Session, company_id: int, fiscal_year_id: int, accou
         )
         .first()
     )
+
+
+def require_default_account(db: Session, company_id: int, fiscal_year: FiscalYear, account_type: str) -> Account:
+    """The default account in the year, or a BookingError that says what the user has to do.
+
+    An account that is chosen but missing in the year is not added: what is in the chart is the user's choice.
+    """
+    account = get_default_account(db, company_id, fiscal_year.id, account_type)
+    if account:
+        return account
+    label = LABELS[account_type]
+    chosen = (
+        db.query(Account.account_number)
+        .join(DefaultAccount, DefaultAccount.account_id == Account.id)
+        .filter(DefaultAccount.company_id == company_id, DefaultAccount.account_type == account_type)
+        .scalar()
+    )
+    if chosen is None:
+        raise BookingError(
+            f"Inget är bokfört. Standardkonto för {label} är inte valt. Välj ett på sidan Kontoplan, under Standardkonton."
+        )
+    raise BookingError(
+        f"Inget är bokfört. Konto {chosen} är standardkonto för {label}, men finns inte i kontoplanen för "
+        f"{fiscal_year.label}. Lägg till kontot på sidan Kontoplan, eller välj ett annat under Standardkonton."
+    )
+
+
+def require_vat_outgoing_account(db: Session, company_id: int, fiscal_year: FiscalYear, vat_rate: Decimal) -> Account:
+    """The account for the VAT on a sale, or a BookingError."""
+    kind = {
+        25: DefaultAccountType.VAT_OUTGOING_25,
+        12: DefaultAccountType.VAT_OUTGOING_12,
+        6: DefaultAccountType.VAT_OUTGOING_6,
+    }.get(float(vat_rate))
+    if kind is None:
+        raise BookingError(f"Inget är bokfört. Momsen måste vara 25, 12, 6 eller 0 %, inte {float(vat_rate):g} %.")
+    return require_default_account(db, company_id, fiscal_year, kind)
+
+
+def require_revenue_account(db: Session, company_id: int, fiscal_year: FiscalYear, vat_rate: Decimal) -> Account:
+    """The account for a sale with this VAT rate, or a BookingError."""
+    kind = {
+        25: DefaultAccountType.REVENUE_25,
+        12: DefaultAccountType.REVENUE_12,
+        6: DefaultAccountType.REVENUE_6,
+    }.get(float(vat_rate), DefaultAccountType.REVENUE_0)
+    return require_default_account(db, company_id, fiscal_year, kind)
 
 
 def set_default_account(db: Session, company_id: int, account_type: str, account_id: int) -> DefaultAccount:

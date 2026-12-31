@@ -57,7 +57,8 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
     const id = nextId++;
     setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => removeToast(id), 4000);
+    // long enough to read a message that says what to do
+    setTimeout(() => removeToast(id), Math.max(4000, message.length * 70));
   }, [removeToast]);
 
   return (
