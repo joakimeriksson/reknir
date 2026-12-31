@@ -10,7 +10,7 @@ import hashlib
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func
@@ -36,6 +36,7 @@ from app.services import correction_service, ledger_service, reverse_charge
 from app.services.attachment_service import ATTACHMENTS_DIR
 from app.services.invoice_service import (
     NOT_VAT_REGISTERED,
+    ORE,
     create_invoice_payment_verification,
     create_invoice_verification,
     create_supplier_invoice_payment_verification,
@@ -192,7 +193,13 @@ def issue_invoice(db: Session, invoice: Invoice, user: User, archive_pdf: bool =
 
 
 def _payment_amount(invoice: Invoice | SupplierInvoice, payment: MarkPaidRequest) -> Decimal:
-    return payment.paid_amount if payment.paid_amount else invoice.total_amount - invoice.paid_amount
+    """What was paid, as the bank has it: also more than what is left on the invoice."""
+    if payment.paid_amount is None:
+        return invoice.total_amount - invoice.paid_amount
+    amount = payment.paid_amount.quantize(ORE, rounding=ROUND_HALF_UP)
+    if amount <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Beloppet måste vara större än noll")
+    return amount
 
 
 def _note_payment(invoice: Invoice | SupplierInvoice, payment: MarkPaidRequest, amount: Decimal, verification) -> None:

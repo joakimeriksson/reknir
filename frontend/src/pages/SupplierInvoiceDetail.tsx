@@ -7,6 +7,7 @@ import { InvoiceStatus, PaymentStatus, EntityType } from '@/types'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
 import { getErrorMessage } from '@/utils/errors'
+import PaymentDialog from '@/components/PaymentDialog'
 import AttachmentManager from '@/components/AttachmentManager'
 import { useToast } from '@/contexts/ToastContext'
 
@@ -21,6 +22,8 @@ export default function SupplierInvoiceDetail() {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [attachments, setAttachments] = useState<EntityAttachment[]>([])
   const [loading, setLoading] = useState(true)
+
+  const [showPaymentDialog, setShowPaymentDialog] = useState(false)
 
   // Cancel modal state
   const [showCancelModal, setShowCancelModal] = useState(false)
@@ -83,32 +86,6 @@ export default function SupplierInvoiceDetail() {
     } catch (error) {
       console.error('Failed to register:', error)
       showToast(`Kunde inte registrera: ${getErrorMessage(error, 'Unknown error')}`, 'error')
-    }
-  }
-
-  const handleMarkPaid = async () => {
-    const paidDate = prompt('Ange betalningsdatum (ÅÅÅÅ-MM-DD):', new Date().toISOString().split('T')[0])
-    if (!paidDate) return
-
-    // Find bank account 1930 (default bank account)
-    const bankAccount = accounts.find(a => a.account_number === 1930)
-
-    if (!bankAccount) {
-      showToast('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.', 'error')
-      return
-    }
-
-    try {
-      await supplierInvoiceApi.markPaid(parseInt(invoiceId!), {
-        paid_date: paidDate,
-        paid_amount: invoice!.total_amount - invoice!.paid_amount,
-        bank_account_id: bankAccount.id
-      })
-      await loadInvoice()
-      showToast('Fakturan har markerats som betald och en betalningsverifikation har skapats', 'success')
-    } catch (error) {
-      console.error('Failed to mark paid:', error)
-      showToast(`Kunde inte markera som betald: ${getErrorMessage(error, 'Unknown error')}`, 'error')
     }
   }
 
@@ -394,7 +371,7 @@ export default function SupplierInvoiceDetail() {
               )}
               {invoice.status === InvoiceStatus.ISSUED && invoice.payment_status !== PaymentStatus.PAID && (
                 <button
-                  onClick={handleMarkPaid}
+                  onClick={() => setShowPaymentDialog(true)}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700"
                 >
                   <DollarSign className="w-4 h-4" />
@@ -480,6 +457,17 @@ export default function SupplierInvoiceDetail() {
           </div>
         </div>
       </div>
+
+      {showPaymentDialog && (
+        <PaymentDialog
+          kind="supplier"
+          invoice={invoice}
+          subtitle={`${invoice.supplier_invoice_number} - ${supplier?.name ?? ''}`}
+          accounts={accounts}
+          onClose={() => setShowPaymentDialog(false)}
+          onPaid={loadInvoice}
+        />
+      )}
 
       {/* Cancel Confirmation Modal */}
       {showCancelModal && invoice && (

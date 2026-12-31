@@ -415,8 +415,6 @@ def _do_payment(db: Session, out: Outcome, data: PaymentPayload) -> None:
             f"Faktura {number} är ett utkast. Den måste {'skickas' if customer else 'registreras'} först."
         )
     left = invoice.total_amount - invoice.paid_amount
-    if data.amount is not None and data.amount > left:
-        raise ProposalError(f"Det återstår bara {_kr(left)} att betala på faktura {number}.")
     out.amount = data.amount or left
     verification = _pay(
         db, out, invoice, data.payment_date, out.amount, data.account_number, data.reference, edit="payment"
@@ -424,6 +422,11 @@ def _do_payment(db: Session, out: Outcome, data: PaymentPayload) -> None:
     out.steps[-2]["facts"].insert(0, {"label": "Faktura", "value": f"{number}, {name}"})
     if data.amount is not None and data.amount < left:
         out.notes.append(f"Efter betalningen återstår {_kr(left - data.amount)}.")
+    if data.amount is not None and data.amount > left:
+        out.warnings.append(
+            f"Det återstår bara {_kr(left)} att betala på fakturan. De {_kr(data.amount - left)} som är för mycket "
+            f"bokförs som en {'skuld till kunden på 2420' if customer else 'fordran på leverantören på 1680'}."
+        )
     out.title = f"Betalning {'från' if customer else 'till'} {name}, faktura {number}"
     out.when = data.payment_date
     _link_documents(db, out, EntityType.VERIFICATION, verification.id, AttachmentRole.RECEIPT)

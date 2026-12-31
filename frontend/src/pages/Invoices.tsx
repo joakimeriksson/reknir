@@ -3,12 +3,12 @@ import { Download, Plus, Eye, DollarSign, FileText } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api, { invoiceApi, supplierInvoiceApi, customerApi, supplierApi, accountApi } from '@/services/api'
 import DraggableModal from '@/components/DraggableModal'
+import PaymentDialog from '@/components/PaymentDialog'
 import { ModalType } from '@/contexts/LayoutSettingsContext'
 import InvoiceForm from '@/components/forms/InvoiceForm'
 import SupplierInvoiceForm from '@/components/forms/SupplierInvoiceForm'
 import type { InvoiceListItem, SupplierInvoiceListItem, Customer, Supplier, Account, EntityAttachment } from '@/types'
 import { InvoiceStatus, PaymentStatus } from '@/types'
-import { getErrorMessage } from '@/utils/errors'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useAIForm } from '@/contexts/AIFormContext'
 import { aiApi } from '@/services/api'
@@ -18,20 +18,6 @@ import { useAttachmentPreviewController } from '@/hooks/useAttachmentPreviewCont
 import { useSortableTable } from '@/hooks/useSortableTable'
 import SortableHeader from '@/components/SortableHeader'
 import { useToast } from '@/contexts/ToastContext'
-
-// Format number with Swedish thousand separators (space)
-const formatNumberWithSeparator = (value: number): string => {
-  if (isNaN(value)) return ''
-  return value.toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-}
-
-// Parse formatted string back to number
-const parseFormattedNumber = (value: string): number => {
-  // Remove spaces and replace comma with dot for decimal
-  const cleaned = value.replace(/\s/g, '').replace(',', '.')
-  const parsed = parseFloat(cleaned)
-  return isNaN(parsed) ? 0 : parsed
-}
 
 export default function Invoices() {
   const navigate = useNavigate()
@@ -54,11 +40,6 @@ export default function Invoices() {
   // Payment modal states
   const [confirmPayInvoice, setConfirmPayInvoice] = useState<InvoiceListItem | null>(null)
   const [confirmPaySupplierInvoice, setConfirmPaySupplierInvoice] = useState<SupplierInvoiceListItem | null>(null)
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0])
-  const [paymentAmount, setPaymentAmount] = useState<number>(0)
-  const [paymentError, setPaymentError] = useState<string | null>(null)
-  const [payingInvoice, setPayingInvoice] = useState(false)
-  const [payingSupplierInvoice, setPayingSupplierInvoice] = useState(false)
 
   // AI form integration
   const { pendingForm, clearForm } = useAIForm()
@@ -230,92 +211,6 @@ export default function Invoices() {
         : 'Kunde inte registrera leverantörsfakturan', 'error')
     } finally {
       setRegisteringSupplierInvoice(false)
-    }
-  }
-
-  const handlePayInvoice = async () => {
-    if (!confirmPayInvoice) return
-
-    // Validate payment amount
-    const remainingAmount = confirmPayInvoice.total_amount - confirmPayInvoice.paid_amount
-    if (paymentAmount <= 0) {
-      setPaymentError('Belopp måste vara större än 0')
-      return
-    }
-    if (paymentAmount > remainingAmount) {
-      setPaymentError(`Belopp kan inte överstiga återstående belopp (${remainingAmount.toLocaleString('sv-SE')} kr)`)
-      return
-    }
-
-    // Find bank account 1930 (default bank account)
-    const bankAccount = accounts.find(a => a.account_number === 1930)
-
-    if (!bankAccount) {
-      setPaymentError('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.')
-      return
-    }
-
-    setPayingInvoice(true)
-    try {
-      await invoiceApi.markPaid(confirmPayInvoice.id, {
-        paid_date: paymentDate,
-        paid_amount: paymentAmount,
-        bank_account_id: bankAccount.id
-      })
-      await loadInvoices()
-      setConfirmPayInvoice(null)
-      const isPartialPayment = paymentAmount < remainingAmount
-      showToast(isPartialPayment
-        ? `Delbetalning på ${paymentAmount.toLocaleString('sv-SE')} kr har registrerats`
-        : 'Fakturan har markerats som betald och en betalningsverifikation har skapats', 'success')
-    } catch (error) {
-      console.error('Failed to mark invoice as paid:', error)
-      showToast(`Kunde inte markera som betald: ${getErrorMessage(error, 'Unknown error')}`, 'error')
-    } finally {
-      setPayingInvoice(false)
-    }
-  }
-
-  const handlePaySupplierInvoice = async () => {
-    if (!confirmPaySupplierInvoice) return
-
-    // Validate payment amount
-    const remainingAmount = confirmPaySupplierInvoice.total_amount - confirmPaySupplierInvoice.paid_amount
-    if (paymentAmount <= 0) {
-      setPaymentError('Belopp måste vara större än 0')
-      return
-    }
-    if (paymentAmount > remainingAmount) {
-      setPaymentError(`Belopp kan inte överstiga återstående belopp (${remainingAmount.toLocaleString('sv-SE')} kr)`)
-      return
-    }
-
-    // Find bank account 1930 (default bank account)
-    const bankAccount = accounts.find(a => a.account_number === 1930)
-
-    if (!bankAccount) {
-      setPaymentError('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.')
-      return
-    }
-
-    setPayingSupplierInvoice(true)
-    try {
-      await supplierInvoiceApi.markPaid(confirmPaySupplierInvoice.id, {
-        paid_date: paymentDate,
-        paid_amount: paymentAmount,
-        bank_account_id: bankAccount.id
-      })
-      await loadInvoices()
-      setConfirmPaySupplierInvoice(null)
-      const isPartialPayment = paymentAmount < remainingAmount
-      showToast(isPartialPayment
-        ? `Delbetalning på ${paymentAmount.toLocaleString('sv-SE')} kr har registrerats`
-        : 'Leverantörsfakturan har markerats som betald och en betalningsverifikation har skapats', 'success')
-    } catch (error) {
-      console.error('Failed to mark supplier invoice as paid:', error)
-      showToast(`Kunde inte markera som betald: ${getErrorMessage(error, 'Unknown error')}`, 'error')
-    } finally {
-      setPayingSupplierInvoice(false)
     }
   }
 
@@ -509,9 +404,6 @@ export default function Invoices() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation()
-                              setPaymentDate(new Date().toISOString().split('T')[0])
-                              setPaymentAmount(invoice.total_amount - invoice.paid_amount)
-                              setPaymentError(null)
                               setConfirmPayInvoice(invoice)
                             }}
                             className="p-1 text-primary-600 hover:text-primary-800"
@@ -645,9 +537,6 @@ export default function Invoices() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation()
-                              setPaymentDate(new Date().toISOString().split('T')[0])
-                              setPaymentAmount(invoice.total_amount - invoice.paid_amount)
-                              setPaymentError(null)
                               setConfirmPaySupplierInvoice(invoice)
                             }}
                             className="p-1 text-primary-600 hover:text-primary-800"
@@ -894,256 +783,26 @@ export default function Invoices() {
         </div>
       )}
 
-      {/* Pay Invoice Confirmation Modal */}
       {confirmPayInvoice && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 overflow-hidden">
-            {/* Header */}
-            <div className="bg-primary-50 px-6 py-4 border-b border-primary-100">
-              <div className="flex items-center gap-3">
-                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center">
-                  <DollarSign className="w-5 h-5 text-primary-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">
-                    Markera faktura som betald
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    {confirmPayInvoice.invoice_number} - {confirmPayInvoice.customer_name}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Content */}
-            <div className="px-6 py-4">
-              <p className="text-gray-700 mb-4">
-                En betalningsverifikation kommer att skapas automatiskt.
-              </p>
-
-              {paymentError && (
-                <div className="mb-4 p-3 bg-red-100 text-red-700 rounded-lg text-sm">
-                  {paymentError}
-                </div>
-              )}
-
-              {/* Invoice summary */}
-              <div className="p-3 bg-gray-50 rounded-lg mb-4">
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Fakturabelopp:</span>
-                  <span className="font-semibold">
-                    {confirmPayInvoice.total_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Redan betalt:</span>
-                  <span>
-                    {confirmPayInvoice.paid_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm font-semibold border-t pt-1 mt-1">
-                  <span className="text-gray-700">Återstår:</span>
-                  <span className="text-primary-600">
-                    {(confirmPayInvoice.total_amount - confirmPayInvoice.paid_amount).toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-              </div>
-
-              {/* Payment date */}
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Betalningsdatum
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                />
-              </div>
-
-              {/* Payment amount */}
-              <div className="mb-2">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Belopp att registrera
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={formatNumberWithSeparator(paymentAmount)}
-                    onChange={(e) => {
-                      setPaymentAmount(parseFormattedNumber(e.target.value))
-                      setPaymentError(null)
-                    }}
-                    className="w-full px-3 py-2 pr-12 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">SEK</span>
-                </div>
-                <p className="text-xs text-gray-500 mt-1">
-                  Ändra beloppet för att registrera en delbetalning
-                </p>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="bg-gray-50 px-6 py-4 flex gap-3 justify-end">
-              <button
-                onClick={() => setConfirmPayInvoice(null)}
-                disabled={payingInvoice}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Avbryt
-              </button>
-              <button
-                onClick={handlePayInvoice}
-                disabled={payingInvoice}
-                className="px-4 py-2 text-sm font-medium text-white bg-primary-600 border border-transparent rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {payingInvoice ? (
-                  <>
-                    <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    <span>Sparar...</span>
-                  </>
-                ) : (
-                  <>
-                    <DollarSign className="w-4 h-4" />
-                    <span>Markera som betald</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <PaymentDialog
+          kind="customer"
+          invoice={confirmPayInvoice}
+          subtitle={`${confirmPayInvoice.invoice_number} - ${confirmPayInvoice.customer_name}`}
+          accounts={accounts}
+          onClose={() => setConfirmPayInvoice(null)}
+          onPaid={loadInvoices}
+        />
       )}
 
-      {/* Pay Supplier Invoice Confirmation Modal */}
       {confirmPaySupplierInvoice && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 overflow-hidden">
-            {/* Header */}
-            <div className="bg-primary-50 px-6 py-4 border-b border-primary-100">
-              <div className="flex items-center gap-3">
-                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center">
-                  <DollarSign className="w-5 h-5 text-primary-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">
-                    Markera leverantörsfaktura som betald
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    {confirmPaySupplierInvoice.supplier_invoice_number} - {confirmPaySupplierInvoice.supplier_name}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Content */}
-            <div className="px-6 py-4">
-              <p className="text-gray-700 mb-4">
-                En betalningsverifikation kommer att skapas automatiskt.
-              </p>
-
-              {paymentError && (
-                <div className="mb-4 p-3 bg-red-100 text-red-700 rounded-lg text-sm">
-                  {paymentError}
-                </div>
-              )}
-
-              {/* Invoice summary */}
-              <div className="p-3 bg-gray-50 rounded-lg mb-4">
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Fakturabelopp:</span>
-                  <span className="font-semibold">
-                    {confirmPaySupplierInvoice.total_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Redan betalt:</span>
-                  <span>
-                    {confirmPaySupplierInvoice.paid_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm font-semibold border-t pt-1 mt-1">
-                  <span className="text-gray-700">Återstår:</span>
-                  <span className="text-primary-600">
-                    {(confirmPaySupplierInvoice.total_amount - confirmPaySupplierInvoice.paid_amount).toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-              </div>
-
-              {/* Payment date */}
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Betalningsdatum
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                />
-              </div>
-
-              {/* Payment amount */}
-              <div className="mb-2">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Belopp att registrera
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={formatNumberWithSeparator(paymentAmount)}
-                    onChange={(e) => {
-                      setPaymentAmount(parseFormattedNumber(e.target.value))
-                      setPaymentError(null)
-                    }}
-                    className="w-full px-3 py-2 pr-12 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">SEK</span>
-                </div>
-                <p className="text-xs text-gray-500 mt-1">
-                  Ändra beloppet för att registrera en delbetalning
-                </p>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="bg-gray-50 px-6 py-4 flex gap-3 justify-end">
-              <button
-                onClick={() => setConfirmPaySupplierInvoice(null)}
-                disabled={payingSupplierInvoice}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Avbryt
-              </button>
-              <button
-                onClick={handlePaySupplierInvoice}
-                disabled={payingSupplierInvoice}
-                className="px-4 py-2 text-sm font-medium text-white bg-primary-600 border border-transparent rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {payingSupplierInvoice ? (
-                  <>
-                    <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    <span>Sparar...</span>
-                  </>
-                ) : (
-                  <>
-                    <DollarSign className="w-4 h-4" />
-                    <span>Markera som betald</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <PaymentDialog
+          kind="supplier"
+          invoice={confirmPaySupplierInvoice}
+          subtitle={`${confirmPaySupplierInvoice.supplier_invoice_number} - ${confirmPaySupplierInvoice.supplier_name}`}
+          accounts={accounts}
+          onClose={() => setConfirmPaySupplierInvoice(null)}
+          onPaid={loadInvoices}
+        />
       )}
     </div>
   )

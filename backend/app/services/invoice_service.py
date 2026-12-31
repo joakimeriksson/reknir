@@ -114,6 +114,38 @@ def _book_reverse_charge(
         account.current_balance = Decimal(account.current_balance or 0) + amount
 
 
+# Where the part of a payment goes that is more than what is left on the invoice
+OVERPAID_BY_CUSTOMER = 2420  # we owe it to the customer
+OVERPAID_TO_SUPPLIER = 1680  # the supplier owes it to us
+
+
+def split_payment(invoice: Invoice | SupplierInvoice, amount: Decimal) -> tuple[Decimal, Decimal]:
+    """A payment as what settles the invoice and what is too much."""
+    settled = min(amount, invoice.total_amount - (invoice.paid_amount or Decimal("0")))
+    return settled, amount - settled
+
+
+def _book_overpayment(
+    db: Session, verification: Verification, fiscal_year: FiscalYear, number: int, debit: Decimal, credit: Decimal
+) -> None:
+    """The part that is too much. It is neither a sale nor a cost, so it has no VAT."""
+    from app.services import account_service
+
+    if not debit and not credit:
+        return
+    account = account_service.ensure_account(db, fiscal_year.company_id, fiscal_year.id, number)
+    db.add(
+        TransactionLine(
+            verification_id=verification.id,
+            account_id=account.id,
+            debit=debit,
+            credit=credit,
+            description="Betalt för mycket",
+        )
+    )
+    account.current_balance = Decimal(account.current_balance or 0) + debit - credit
+
+
 def _settle_rounding(db: Session, verification: Verification) -> None:
     """Put the öre left by rounding each line on the largest revenue or cost line,
     so that the verification balances."""
@@ -259,11 +291,14 @@ def create_invoice_payment_verification(
         Debit:  1930 Bank account
         Credit: 3xxx Revenue accounts (proportional per line)
         Credit: 26xx VAT outgoing accounts (proportional by VAT rate)
+
+    What is more than the rest of the invoice is credited to 2420, with both methods.
     """
 
     # Get fiscal year for payment date
     fiscal_year = get_fiscal_year_for_date(db, invoice.company_id, paid_date)
     ledger_service.assert_period_open(db, invoice.company_id, paid_date)
+    settled, too_much = split_payment(invoice, paid_amount)
 
     from app.routers.verifications import get_next_verification_number
 
@@ -314,7 +349,7 @@ def create_invoice_payment_verification(
     # and their later payment only clears the receivable.
     if accounting_basis == AccountingBasis.CASH and invoice.invoice_verification_id is None:
         # Cash method: Credit revenue and VAT accounts (proportionally for partial payments)
-        payment_ratio = paid_amount / invoice.total_amount
+        payment_ratio = settled / invoice.total_amount
         vat_by_rate: dict[float, Decimal] = {}
 
         for line in invoice.invoice_lines:
@@ -376,12 +411,13 @@ def create_invoice_payment_verification(
             verification_id=verification.id,
             account_id=receivables_account.id,
             debit=Decimal("0"),
-            credit=paid_amount,
+            credit=settled,
             description=f"Betalning faktura {invoice.invoice_number}",
         )
         db.add(credit_line)
-        receivables_account.current_balance -= paid_amount
+        receivables_account.current_balance -= settled
 
+    _book_overpayment(db, verification, fiscal_year, OVERPAID_BY_CUSTOMER, Decimal("0"), too_much)
     _settle_rounding(db, verification)
     db.flush()
     db.refresh(verification)
@@ -507,11 +543,14 @@ def create_supplier_invoice_payment_verification(
         Debit:  6xxx Expense accounts (proportional per line)
         Debit:  2640 Input VAT (proportional)
         Credit: 1930 Bank account
+
+    What is more than the rest of the invoice is debited to 1680, with both methods.
     """
 
     # Get fiscal year for payment date
     fiscal_year = get_fiscal_year_for_date(db, supplier_invoice.company_id, paid_date)
     ledger_service.assert_period_open(db, supplier_invoice.company_id, paid_date)
+    settled, too_much = split_payment(supplier_invoice, paid_amount)
 
     from app.routers.verifications import get_next_verification_number
 
@@ -532,7 +571,7 @@ def create_supplier_invoice_payment_verification(
     # As for customer invoices: one booked in the year-end closing is paid against the payable
     if accounting_basis == AccountingBasis.CASH and supplier_invoice.invoice_verification_id is None:
         # Cash method: Debit expense and VAT accounts (proportionally for partial payments)
-        payment_ratio = paid_amount / supplier_invoice.total_amount
+        payment_ratio = settled / supplier_invoice.total_amount
         total_proportional_vat = Decimal("0")
         purchases: list[tuple[int, Decimal, Decimal]] = []
 
@@ -585,12 +624,12 @@ def create_supplier_invoice_payment_verification(
         debit_line = TransactionLine(
             verification_id=verification.id,
             account_id=payables_account.id,
-            debit=paid_amount,
+            debit=settled,
             credit=Decimal("0"),
             description=f"Betalning faktura {supplier_invoice.supplier_invoice_number}",
         )
         db.add(debit_line)
-        payables_account.current_balance += paid_amount
+        payables_account.current_balance += settled
 
     # Credit: Bank account (same for both methods)
     if not bank_account_id:
@@ -620,6 +659,7 @@ def create_supplier_invoice_payment_verification(
     db.add(credit_line)
     bank_account.current_balance -= paid_amount
 
+    _book_overpayment(db, verification, fiscal_year, OVERPAID_TO_SUPPLIER, too_much, Decimal("0"))
     _settle_rounding(db, verification)
     db.flush()
     db.refresh(verification)

@@ -214,3 +214,68 @@ def test_the_number_of_a_cancelled_invoice_is_not_used_again(books):
     b.call("DELETE", f"invoices/{invoice['id']}", expect=403)
 
     assert b.draft("invoices")["invoice_number"] == invoice["invoice_number"] + 1
+
+
+# ---------------------------------------------------------------------------
+# paying
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("amount", [0, -500, 0.001])
+def test_a_payment_must_be_more_than_zero(books, kind, amount):
+    b = books()
+    invoice = b.issued(kind)
+    assert "större än noll" in b.pay(kind, invoice, amount, expect=400)["detail"]
+    assert b.call("GET", f"{kind}/{invoice['id']}")["payment_status"] == "unpaid"
+    assert len(b.verifications()) == 1
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_payment_without_an_amount_is_the_whole_rest(books, kind):
+    b = books()
+    invoice = b.issued(kind)
+    assert b.pay(kind, invoice, 500)["payment_status"] == "partially_paid"
+    paid = b.pay(kind, invoice)
+    assert (paid["payment_status"], float(paid["paid_amount"])) == ("paid", 1250)
+    assert b.balances()[1930] == (1250 if kind == "invoices" else -1250)
+    assert not {1510, 2440, 2420, 1680} & set(b.balances())
+
+
+# The invoice is 100 kr, 80 plus 20 in VAT, and 300 is paid: 200 too much
+OVERPAID = {
+    ("invoices", AccountingBasis.ACCRUAL): {1930: 300, 2420: -200, 3001: -80, 2611: -20},
+    ("invoices", AccountingBasis.CASH): {1930: 300, 2420: -200, 3001: -80, 2611: -20},
+    ("supplier-invoices", AccountingBasis.ACCRUAL): {1930: -300, 1680: 200, 6570: 80, 2640: 20},
+    ("supplier-invoices", AccountingBasis.CASH): {1930: -300, 1680: 200, 6570: 80, 2640: 20},
+}
+
+
+@pytest.mark.parametrize(("kind", "basis"), OVERPAID)
+def test_what_is_paid_too_much_is_kept_apart(books, kind, basis):
+    b = books(basis)
+    invoice = b.issued(kind, net=80)
+
+    paid = b.pay(kind, invoice, 300)
+
+    assert (paid["payment_status"], float(paid["paid_amount"])) == ("paid", 300)
+    assert b.balances() == OVERPAID[kind, basis]
+
+
+@pytest.mark.parametrize(("kind", "basis"), OVERPAID)
+def test_too_much_after_a_part_payment(books, kind, basis):
+    b = books(basis)
+    invoice = b.issued(kind, net=80)
+    b.pay(kind, invoice, 40)
+    b.pay(kind, invoice, 260)
+    assert b.balances() == OVERPAID[kind, basis]
+
+
+def test_an_amount_with_a_rounding_error_settles_the_invoice(books):
+    """A web page that subtracts 500.10 from 1250.30 sends 750.1999999999999."""
+    b = books()
+    invoice = b.issued("invoices", net=1000.24)
+    assert float(invoice["total_amount"]) == 1250.30
+    b.pay("invoices", invoice, 500.10)
+    assert b.pay("invoices", invoice, 1250.30 - 500.10)["payment_status"] == "paid"
+    assert 1510 not in b.balances()

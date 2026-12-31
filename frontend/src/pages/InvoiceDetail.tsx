@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { ArrowLeft, FileText, DollarSign, Download, X } from 'lucide-react'
 import api, { invoiceApi, accountApi, customerApi } from '@/services/api'
+import PaymentDialog from '@/components/PaymentDialog'
 import type { Invoice, Account, Customer } from '@/types'
 import { InvoiceStatus, PaymentStatus } from '@/types'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -21,8 +22,6 @@ export default function InvoiceDetail() {
 
   // Payment modal state
   const [showPaymentModal, setShowPaymentModal] = useState(false)
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0])
-  const [payingInvoice, setPayingInvoice] = useState(false)
 
   // Cancel modal state
   const [showCancelModal, setShowCancelModal] = useState(false)
@@ -85,38 +84,6 @@ export default function InvoiceDetail() {
     } catch (error: any) {
       console.error('Failed to send invoice:', error)
       showToast(`Kunde inte färdigställa fakturan: ${error.response?.data?.detail || error.message}`, 'error')
-    }
-  }
-
-  const openPaymentModal = () => {
-    setPaymentDate(new Date().toISOString().split('T')[0])
-    setShowPaymentModal(true)
-  }
-
-  const handleMarkPaid = async () => {
-    // Find bank account 1930 (default bank account)
-    const bankAccount = accounts.find(a => a.account_number === 1930)
-
-    if (!bankAccount) {
-      showToast('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.', 'error')
-      return
-    }
-
-    setPayingInvoice(true)
-    try {
-      await invoiceApi.markPaid(parseInt(invoiceId!), {
-        paid_date: paymentDate,
-        paid_amount: invoice!.total_amount - invoice!.paid_amount,
-        bank_account_id: bankAccount.id
-      })
-      setShowPaymentModal(false)
-      await loadInvoice()
-      showToast('Fakturan har markerats som betald och en betalningsverifikation har skapats', 'success')
-    } catch (error: any) {
-      console.error('Failed to mark paid:', error)
-      showToast(`Kunde inte markera som betald: ${error.response?.data?.detail || error.message}`, 'error')
-    } finally {
-      setPayingInvoice(false)
     }
   }
 
@@ -474,7 +441,7 @@ export default function InvoiceDetail() {
               )}
               {invoice.status === InvoiceStatus.ISSUED && invoice.payment_status !== PaymentStatus.PAID && (
                 <button
-                  onClick={openPaymentModal}
+                  onClick={() => setShowPaymentModal(true)}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700"
                 >
                   <DollarSign className="w-4 h-4" />
@@ -574,97 +541,15 @@ export default function InvoiceDetail() {
         </div>
       </div>
 
-      {/* Payment Modal */}
-      {showPaymentModal && invoice && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 overflow-hidden">
-            {/* Header */}
-            <div className="bg-primary-50 px-6 py-4 border-b border-primary-100">
-              <div className="flex items-center gap-3">
-                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center">
-                  <DollarSign className="w-5 h-5 text-primary-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">
-                    Markera faktura som betald
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    {invoice.invoice_number} - {customer?.name}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Content */}
-            <div className="px-6 py-4">
-              <p className="text-gray-700 mb-4">
-                En betalningsverifikation kommer att skapas automatiskt.
-              </p>
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Betalningsdatum
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                />
-              </div>
-              <div className="p-3 bg-gray-50 rounded-lg">
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Fakturabelopp:</span>
-                  <span className="font-semibold">
-                    {invoice.total_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Redan betalt:</span>
-                  <span>
-                    {invoice.paid_amount.toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm font-semibold border-t pt-1 mt-1">
-                  <span className="text-gray-700">Att betala:</span>
-                  <span className="text-primary-600">
-                    {(invoice.total_amount - invoice.paid_amount).toLocaleString('sv-SE', { style: 'currency', currency: 'SEK' })}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="bg-gray-50 px-6 py-4 flex gap-3 justify-end">
-              <button
-                onClick={() => setShowPaymentModal(false)}
-                disabled={payingInvoice}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Avbryt
-              </button>
-              <button
-                onClick={handleMarkPaid}
-                disabled={payingInvoice}
-                className="px-4 py-2 text-sm font-medium text-white bg-primary-600 border border-transparent rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {payingInvoice ? (
-                  <>
-                    <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    <span>Sparar...</span>
-                  </>
-                ) : (
-                  <>
-                    <DollarSign className="w-4 h-4" />
-                    <span>Markera som betald</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+      {showPaymentModal && (
+        <PaymentDialog
+          kind="customer"
+          invoice={invoice}
+          subtitle={`${invoice.invoice_number} - ${customer?.name ?? ''}`}
+          accounts={accounts}
+          onClose={() => setShowPaymentModal(false)}
+          onPaid={loadInvoice}
+        />
       )}
 
       {/* Cancel Confirmation Modal */}

@@ -203,6 +203,9 @@ Kredit: 26xx Utgående moms          [Moms per momssats]
 Debet:  1930 Bankkonto              [Belopp]
 Kredit: 1510 Kundfordringar         [Belopp]
 ```
+Betalar kunden mer än det som är kvar bokförs hela beloppet på 1930. Det som är för mycket hamnar på 2420, utan moms och
+med båda metoderna. En för stor betalning till en leverantör hamnar på 1680 (`split_payment` i `invoice_service.py`).
+Beloppet måste vara större än noll. Rutan i gränssnittet är `components/PaymentDialog.tsx`, överallt.
 
 **API Endpoints:**
 - `POST /api/invoices/` - Skapa faktura
