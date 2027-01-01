@@ -412,6 +412,8 @@
 - [x] Automatisk beräkning av förfallodatum
 - [ ] Bokförda utlägg ska inte gå att ändra eller radera (knapparna är dolda, men API:et tillåter det)
 - [ ] Ett utlägg vars verifikation är vänd ska inte gå att markera som utbetalt
+- [ ] Kunna inaktivera konton i kontoplanen. Rapporterna måste rättas först: ett inaktivt konto med saldo försvinner i dag ur
+  balansräkningen, resultaträkningen och huvudboken som PDF, och balansräkningen går då inte ihop
 
 ### Rapporter
 - [ ] Årsöversikt på dashboard
