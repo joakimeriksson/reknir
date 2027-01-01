@@ -1,7 +1,8 @@
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -167,6 +168,15 @@ async def download_attachment(
     current_user: User = Depends(get_current_active_user),
 ):
     """Download attachment file content"""
+    attachment, file_path = await _authorized_file(attachment_id, db, current_user)
+    return FileResponse(
+        path=str(file_path),
+        filename=attachment.original_filename,
+        media_type=attachment.mime_type,
+    )
+
+
+async def _authorized_file(attachment_id: int, db: Session, current_user: User) -> tuple[Attachment, Path]:
     attachment = db.query(Attachment).filter(Attachment.id == attachment_id).first()
     if not attachment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Attachment {attachment_id} not found")
@@ -179,10 +189,42 @@ async def download_attachment(
     if not file_path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment file not found on disk")
 
-    return FileResponse(
-        path=str(file_path),
-        filename=attachment.original_filename,
-        media_type=attachment.mime_type,
+    return attachment, file_path
+
+
+def _render_preview_page(file_path: Path, page: int) -> tuple[bytes, int]:
+    import fitz
+
+    try:
+        with fitz.open(file_path) as document:
+            if document.needs_pass:
+                raise HTTPException(status_code=422, detail="PDF requires a password")
+            if page > document.page_count:
+                raise HTTPException(status_code=404, detail="PDF page not found")
+            selected = document[page - 1]
+            scale = 1800 / max(selected.rect.width, selected.rect.height, 1)
+            image = selected.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB)
+            return image.tobytes("png"), document.page_count
+    except (fitz.FileDataError, ValueError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail="Could not render PDF page") from error
+
+
+@router.get("/{attachment_id}/preview")
+async def preview_attachment(
+    attachment_id: int,
+    page: int = Query(1, ge=1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Render one authorized PDF page at a bounded size."""
+    attachment, file_path = await _authorized_file(attachment_id, db, current_user)
+    if attachment.mime_type != "application/pdf":
+        raise HTTPException(status_code=415, detail="Preview expects a PDF")
+    image, page_count = _render_preview_page(file_path, page)
+    return Response(
+        content=image,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-PDF-Page-Count": str(page_count)},
     )
 
 

@@ -11,6 +11,42 @@ Covers:
 
 from io import BytesIO
 
+import fitz
+
+
+class TestPreviewAttachment:
+    def test_renders_requested_page_as_a_bounded_image(self, client, auth_headers, test_company):
+        with fitz.open() as pdf:
+            pdf.new_page(width=595, height=842)
+            pdf.new_page(width=842, height=595)
+            content = pdf.tobytes()
+        response = client.post(
+            f"/api/attachments/?company_id={test_company.id}",
+            files={"file": ("receipt.pdf", BytesIO(content), "application/pdf")},
+            headers=auth_headers,
+        )
+        assert response.status_code == 201
+        url = f"/api/attachments/{response.json()['id']}/preview"
+        preview = client.get(url, params={"page": 2}, headers=auth_headers)
+        assert preview.status_code == 200
+        assert preview.headers["content-type"] == "image/png"
+        assert preview.headers["x-pdf-page-count"] == "2"
+        image = fitz.Pixmap(preview.content)
+        assert image.width == 1800
+        assert image.height < image.width
+        assert client.get(url, params={"page": 3}, headers=auth_headers).status_code == 404
+        assert client.get(url).status_code == 401
+
+    def test_corrupt_pdf_has_an_explicit_error(self, client, auth_headers, test_company):
+        upload = client.post(
+            f"/api/attachments/?company_id={test_company.id}",
+            files={"file": ("invalid.pdf", BytesIO(b"%PDF-1.4 invalid"), "application/pdf")},
+            headers=auth_headers,
+        )
+        assert upload.status_code == 201
+        preview = client.get(f"/api/attachments/{upload.json()['id']}/preview", headers=auth_headers)
+        assert preview.status_code == 422
+
 
 class TestUploadAttachment:
     """Tests for POST /api/attachments/"""
