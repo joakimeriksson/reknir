@@ -106,38 +106,23 @@ npm install
 npm run dev
 ```
 
-## Seeding Data
+## Posting Templates from the Command Line
 
-After creating a company via the onboarding wizard, you can seed it with the Swedish BAS kontoplan and common posting templates (konteringsmallar).
-
-### In Docker (Production)
+The onboarding wizard imports the BAS kontoplan, sets the default accounts and creates common posting templates (konteringsmallar) when you answer yes to the chart of accounts. If you answered no and have added accounts since, you can create the templates afterwards. Template lines whose account is missing are left out.
 
 ```bash
-# Seed BAS kontoplan for company ID 1
-docker exec reknir-backend python -m app.cli seed-bas
-
-# Seed posting templates for company ID 1
+# For company ID 1
 docker exec reknir-backend python -m app.cli seed-templates
 
-# Or seed everything at once
-docker exec reknir-backend python -m app.cli seed-all
-
-# For a different company ID:
-docker exec reknir-backend python -m app.cli seed-all 2
+# For a different company ID
+docker exec reknir-backend python -m app.cli seed-templates 2
 ```
 
-### Local Development (with pixi)
-
-If you have [pixi](https://pixi.sh) installed, you can run the CLI tools locally:
+With [pixi](https://pixi.sh) installed, the command also runs without Docker. `DATABASE_URL` has to point to your database:
 
 ```bash
-# Install dependencies
 pixi install
-
-# Run seed commands (requires DATABASE_URL to point to your database)
 DATABASE_URL="postgresql://reknir:reknir@localhost:5432/reknir" pixi run seed-templates
-DATABASE_URL="postgresql://reknir:reknir@localhost:5432/reknir" pixi run seed-bas
-DATABASE_URL="postgresql://reknir:reknir@localhost:5432/reknir" pixi run seed-all
 ```
 
 ## Utility Scripts

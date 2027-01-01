@@ -38,7 +38,7 @@ services:
     volumes:
       - ./uploads:/app/uploads
       - ./backups:/backups
-      - ./database:/database:ro # seed data (BAS accounts, posting templates)
+      - ./database:/database:ro # seed data (posting templates)
     restart: unless-stopped
     networks:
       - reknir-internal

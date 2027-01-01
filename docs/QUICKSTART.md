@@ -34,10 +34,10 @@ This starts:
 ```bash
 # Run migrations (usually automatic, but run manually if needed)
 docker compose exec backend alembic upgrade head
-
-# Import BAS 2024 kontoplan
-docker compose exec backend python -m app.cli seed-bas
 ```
+
+The BAS 2024 kontoplan is imported in the setup guide that opens the first time you visit the frontend. Answer yes to
+the chart of accounts.
 
 ### 3. Access the Application
 
