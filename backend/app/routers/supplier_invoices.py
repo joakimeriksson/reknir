@@ -351,6 +351,8 @@ async def link_attachment(
         sort_order=link_data.sort_order,
     )
     db.add(link)
+    for verification_id in invoicing_service.verifications_with_underlag(invoice):  # already booked
+        invoicing_service.link_to_verification(db, link, verification_id)
     db.commit()
     db.refresh(link)
 

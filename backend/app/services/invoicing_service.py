@@ -295,16 +295,28 @@ def copy_attachments_to_verification(
         .all()
     )
     for link in links:
-        db.add(
-            AttachmentLink(
-                attachment_id=link.attachment_id,
-                entity_type=EntityType.VERIFICATION,
-                entity_id=verification_id,
-                role=AttachmentRole.ORIGINAL,
-                sort_order=link.sort_order,
-            )
-        )
+        link_to_verification(db, link, verification_id)
+
+
+def link_to_verification(db: Session, link: AttachmentLink, verification_id: int) -> None:
+    """Put what is linked to an invoice or an expense on a verification too, unless it is already there."""
+    on_verification = {
+        "attachment_id": link.attachment_id,
+        "entity_type": EntityType.VERIFICATION,
+        "entity_id": verification_id,
+    }
+    if db.query(AttachmentLink.id).filter_by(**on_verification).first() is None:
+        db.add(AttachmentLink(**on_verification, role=AttachmentRole.ORIGINAL, sort_order=link.sort_order))
     db.flush()
+
+
+def verifications_with_underlag(invoice: SupplierInvoice) -> set[int]:
+    """The verifications that have the documents of a supplier invoice: the one that books the invoice, and with
+    the cash method its payments."""
+    ids = {invoice.invoice_verification_id}
+    if invoice.company.accounting_basis == AccountingBasis.CASH:
+        ids |= {payment.verification_id for payment in invoice.payments}
+    return ids - {None}
 
 
 def find_duplicate_supplier_invoice(db: Session, supplier: Supplier, invoice_number: str) -> SupplierInvoice | None:

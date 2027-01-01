@@ -11,6 +11,7 @@ from app.models.fiscal_year import FiscalYear
 from app.models.user import User
 from app.schemas.attachment import AttachmentLinkCreate, EntityAttachmentItem
 from app.schemas.expense import ExpenseCreate, ExpenseResponse, ExpenseUpdate
+from app.services import invoicing_service
 from app.services.expense_service import create_expense_payment_verification, create_expense_verification
 
 router = APIRouter()
@@ -290,6 +291,7 @@ async def book_expense(
     try:
         verification = create_expense_verification(db, expense, employee_payable_account_id)
         expense.verification_id = verification.id
+        invoicing_service.copy_attachments_to_verification(db, EntityType.EXPENSE, expense.id, verification.id)
         db.commit()
         db.refresh(expense)
         return expense
@@ -364,6 +366,8 @@ async def link_attachment(
         sort_order=link_data.sort_order or 0,
     )
     db.add(link)
+    if expense.verification_id:  # a receipt that came after the booking
+        invoicing_service.link_to_verification(db, link, expense.verification_id)
     db.commit()
     db.refresh(link)
 
