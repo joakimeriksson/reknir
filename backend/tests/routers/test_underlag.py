@@ -122,6 +122,16 @@ def test_a_file_on_a_supplier_invoice_that_is_not_booked_is_only_there(books):  
     assert b.verifications() == []
 
 
+def test_a_file_can_be_linked_to_a_supplier_invoice_again(books):  # noqa: F811
+    """As when the button is clicked twice: the answer is the same link, and the file is there once."""
+    b = books()
+    owner = f"supplier-invoices/{b.issued('supplier-invoices')['id']}"
+    link = {"attachment_id": upload(b, "faktura.pdf"), "role": "original"}
+    first = b.call("POST", f"{owner}/attachments", link, expect=201)
+    assert b.call("POST", f"{owner}/attachments", link, expect=201) == first
+    assert files(b, owner) == files(b, f"verifications/{b.verifications()[0].id}") == ["faktura.pdf"]
+
+
 def test_unpaid_invoices_booked_in_the_year_end_closing_have_their_files(books):  # noqa: F811
     """Kontantmetoden: our own PDF on a customer invoice, the supplier's file on the other."""
     b = books(CASH)

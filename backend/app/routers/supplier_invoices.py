@@ -280,7 +280,8 @@ async def link_attachment(
 ):
     """Link an existing attachment to a supplier invoice"""
     # Get invoice
-    invoice = db.query(SupplierInvoice).filter(SupplierInvoice.id == invoice_id).first()
+    # Locked, so that the second of two quick clicks waits and finds the link of the first
+    invoice = db.query(SupplierInvoice).filter(SupplierInvoice.id == invoice_id).with_for_update().first()
     if not invoice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Supplier invoice {invoice_id} not found")
 
@@ -331,7 +332,7 @@ async def link_attachment(
         db.commit()
         db.refresh(existing_link)
         return EntityAttachmentItem(
-            id=existing_link.id,
+            link_id=existing_link.id,
             attachment_id=existing_link.attachment_id,
             role=existing_link.role,
             sort_order=existing_link.sort_order,
