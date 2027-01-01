@@ -1460,13 +1460,6 @@ def set_checklist_item(
 # ---------------------------------------------------------------------------
 
 
-def _default_number(db: Session, company_id: int, fiscal_year_id: int, kind: str, fallback: int) -> int:
-    from app.services import default_account_service
-
-    account = default_account_service.get_default_account(db, company_id, fiscal_year_id, kind)
-    return account.account_number if account else fallback
-
-
 def _account_number(db: Session, account_id: int | None) -> int | None:
     if account_id is None:
         return None
@@ -1594,12 +1587,12 @@ def _invoice_lines(
             number = reverse_charge.purchase_account(inv.vat_type, line.vat_rate)
         if number is None:
             if customer:
-                account = default_account_service.get_revenue_account_for_vat_rate(
-                    db, company.id, fiscal_year.id, line.vat_rate
-                )
-                number = account.account_number if account else 3001
+                account = default_account_service.require_revenue_account(db, company.id, fiscal_year, line.vat_rate)
             else:
-                number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT, 6570)
+                account = default_account_service.require_default_account(
+                    db, company.id, fiscal_year, DefaultAccountType.EXPENSE_DEFAULT
+                )
+            number = account.account_number
         net_by_account[number] += _kr_ore(_d(line.net_amount) * ratio)
         purchases.append((number, _kr_ore(_d(line.net_amount) * ratio), line.vat_rate))
         vat = _kr_ore(_d(line.vat_amount) * ratio)
@@ -1607,13 +1600,14 @@ def _invoice_lines(
             net_by_account[number] += vat
         elif vat:
             if customer:
-                account = default_account_service.get_vat_outgoing_account_for_rate(
-                    db, company.id, fiscal_year.id, Decimal(str(float(line.vat_rate)))
+                account = default_account_service.require_vat_outgoing_account(
+                    db, company.id, fiscal_year, line.vat_rate
                 )
-                vat_number = account.account_number if account else 2611
             else:
-                vat_number = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.VAT_INCOMING_25, 2640)
-            vat_by_account[vat_number] += vat
+                account = default_account_service.require_default_account(
+                    db, company.id, fiscal_year, DefaultAccountType.VAT_INCOMING_25
+                )
+            vat_by_account[account.account_number] += vat
     if eu:
         # all of it adds up to zero, so it can go with the VAT lines
         for number, amount in reverse_charge.postings(inv.vat_type, purchases):
@@ -1638,6 +1632,7 @@ def book_cutoff(
     still belongs to it, so the user has said that they will correct that declaration."""
     from app.models.default_account import DefaultAccountType
     from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
+    from app.services import default_account_service
 
     lock_for_booking(db, closing)
     assert_editable(closing)
@@ -1645,8 +1640,15 @@ def book_cutoff(
     if not candidates:
         raise ClosingError("Det finns inga obetalda fakturor att bokföra")
     series = closing_series(db, closing)
-    receivable = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.ACCOUNTS_RECEIVABLE, 1510)
-    payable = _default_number(db, company.id, fiscal_year.id, DefaultAccountType.ACCOUNTS_PAYABLE, 2440)
+    # only the one that is needed: a company may have no supplier invoices, and no account for them
+    ledger_accounts = {
+        kind: default_account_service.require_default_account(db, company.id, fiscal_year, default).account_number
+        for kind, default in (
+            ("customer", DefaultAccountType.ACCOUNTS_RECEIVABLE),
+            ("supplier", DefaultAccountType.ACCOUNTS_PAYABLE),
+        )
+        if any(c["kind"] == kind for c in candidates)
+    }
     booked: list[Verification] = []
     try:
         for c in candidates:
@@ -1655,7 +1657,7 @@ def book_cutoff(
             ratio = c["open_amount"] / c["total_amount"]
             vat_is_cost = not company.is_vat_registered
             nets, vats = _invoice_lines(db, company, fiscal_year, inv, ratio, customer, vat_is_cost)
-            lines = _cutoff_lines(nets, vats, c["open_amount"], receivable if customer else payable, customer)
+            lines = _cutoff_lines(nets, vats, c["open_amount"], ledger_accounts[c["kind"]], customer)
             verification = ledger_service.post_verification(
                 db,
                 company_id=company.id,
@@ -1691,9 +1693,7 @@ def book_cutoff(
                 p_nets, p_vats = _invoice_lines(db, company, pay_year, inv, share, customer, payment_vat_is_cost)
                 correction = [
                     PostingLine(line.account_number, debit=line.credit, credit=line.debit)
-                    for line in _cutoff_lines(
-                        p_nets, p_vats, _d(payment.amount), receivable if customer else payable, customer
-                    )
+                    for line in _cutoff_lines(p_nets, p_vats, _d(payment.amount), ledger_accounts[c["kind"]], customer)
                 ]
                 fix = ledger_service.post_verification(
                     db,

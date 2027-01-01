@@ -176,44 +176,6 @@ def initialize_default_accounts_from_existing(db: Session, company_id: int, fisc
                 break
 
 
-def get_revenue_account_for_vat_rate(
-    db: Session, company_id: int, fiscal_year_id: int, vat_rate: Decimal
-) -> Account | None:
-    """
-    Get the revenue account for a given VAT rate.
-    Returns None if no default is configured.
-    """
-    vat_rate_float = float(vat_rate)
-
-    if vat_rate_float == 25.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.REVENUE_25)
-    elif vat_rate_float == 12.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.REVENUE_12)
-    elif vat_rate_float == 6.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.REVENUE_6)
-    else:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.REVENUE_0)
-
-
-def get_vat_outgoing_account_for_rate(
-    db: Session, company_id: int, fiscal_year_id: int, vat_rate: Decimal
-) -> Account | None:
-    """
-    Get the outgoing VAT account for a given VAT rate.
-    Returns None if no default is configured.
-    """
-    vat_rate_float = float(vat_rate)
-
-    if vat_rate_float == 25.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.VAT_OUTGOING_25)
-    elif vat_rate_float == 12.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.VAT_OUTGOING_12)
-    elif vat_rate_float == 6.0:
-        return get_default_account(db, company_id, fiscal_year_id, DefaultAccountType.VAT_OUTGOING_6)
-    else:
-        return None
-
-
 def get_vat_incoming_account_for_rate(
     db: Session, company_id: int, fiscal_year_id: int, vat_rate: Decimal
 ) -> Account | None:

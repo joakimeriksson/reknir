@@ -765,7 +765,7 @@ def ef(db_session, factory, test_user):
     return company, fy
 
 
-def _customer_invoice(db, company, fy, when, net, vat):
+def _customer_invoice(db, company, fy, when, net, vat, rate="25"):
     from app.models.customer import Customer
     from app.models.invoice import Invoice, InvoiceLine, InvoiceStatus
 
@@ -791,7 +791,7 @@ def _customer_invoice(db, company, fy, when, net, vat):
             description="Snickeri",
             quantity=1,
             unit_price=D(net),
-            vat_rate=D("25"),
+            vat_rate=D(rate),
             net_amount=D(net),
             vat_amount=D(vat),
             total_amount=D(net) + D(vat),
@@ -799,6 +799,51 @@ def _customer_invoice(db, company, fy, when, net, vat):
     )
     db.commit()
     return inv
+
+
+def _cutoff(client, db, fy, headers):
+    from app.models.verification import Verification
+
+    client.post(_url(fy, "/start"), headers=headers)
+    before = db.query(Verification).count()
+    response = client.post(_url(fy, "/cash-method-cutoff"), headers=headers)
+    db.expire_all()
+    return response, db.query(Verification).count() - before
+
+
+def test_unpaid_invoices_are_not_booked_on_a_guessed_account(client, auth_headers, db_session, ef):
+    """The chart has neither 3002 nor 2621. They went to 3001 and 2611, and the VAT to the wrong box."""
+    from app.services import default_account_service
+
+    company, fy = ef
+    first = _customer_invoice(db_session, company, fy, date(2025, 12, 1), "1000", "250")
+    invoice = _customer_invoice(db_session, company, fy, date(2025, 12, 12), "10000", "1200", rate="12")
+
+    for number, label in ((3002, "Försäljning 12% moms"), (2621, "Utgående moms 12%")):
+        response, booked = _cutoff(client, db_session, fy, auth_headers)
+        assert (response.status_code, booked) == (400, 0)
+        assert f"Standardkonto för {label} är inte valt" in response.json()["detail"]
+        assert first.invoice_verification_id is None and invoice.invoice_verification_id is None
+        _account(db_session, company, fy, number, label, "0")
+        db_session.commit()
+        default_account_service.initialize_default_accounts_from_existing(db_session, company.id, fy.id)
+
+    response, booked = _cutoff(client, db_session, fy, auth_headers)
+    assert (response.status_code, booked) == (200, 2)
+    lines = {(line["account_number"], line["debit"], line["credit"]) for line in response.json()["booked"][1]["lines"]}
+    assert lines == {(1510, 11200, 0), (3002, 0, 10000), (2621, 0, 1200)}
+
+
+def test_only_the_accounts_that_are_used_must_be_chosen(client, auth_headers, db_session, ef):
+    from app.models.default_account import DefaultAccount, DefaultAccountType
+
+    company, fy = ef
+    _customer_invoice(db_session, company, fy, date(2025, 12, 12), "10000", "2500")
+    defaults = db_session.query(DefaultAccount).filter_by(company_id=company.id)
+    defaults.filter_by(account_type=DefaultAccountType.ACCOUNTS_PAYABLE).delete()
+    db_session.commit()
+    response, booked = _cutoff(client, db_session, fy, auth_headers)
+    assert (response.status_code, booked) == (200, 1)
 
 
 def test_sole_trader_cash_method_closing(client, auth_headers, db_session, ef):

@@ -629,7 +629,7 @@ Sedan händer följande:
 - Till sist kontrolleras att nästa års IB är lika med årets UB.
 
 **Kontantmetoden:** obetalda kund- och leverantörsfakturor bokförs per faktura på årets sista dag. Det görs
-med en åtgärd i steg 1. Momsen hör till årets sista momsperiod, så det ska göras före den sista
+med en åtgärd i steg 1. Saknas ett standardkonto som behövs bokförs ingenting, som för andra fakturor. Momsen hör till årets sista momsperiod, så det ska göras före den sista
 momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 1510/2440, eftersom fakturan redan
 är bokförd.
 
@@ -790,8 +790,8 @@ Ett `BookingError` blir svar 400 med texten till användaren.
 
 ### `/backend/app/services/default_account_service.py`
 - `get_default_account()` - Hämta standardkonto
-- `get_revenue_account_for_vat_rate()` - Hämta intäktskonto för momssats
-- `get_vat_outgoing_account_for_rate()` - Hämta utgående momskonto
+- `require_default_account()` - Samma, men `BookingError` med en förklaring om kontot saknas
+- `require_revenue_account()`, `require_vat_outgoing_account()` - Intäktskonto och utgående momskonto för momssatsen
 
 ### `/backend/app/services/backup_service.py`
 - `create_backup()` - Skapar systembackup (.tar.gz): pg_dump, alla uppladdade filer och manifest med checksummor
