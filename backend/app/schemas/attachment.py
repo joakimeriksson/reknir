@@ -96,4 +96,7 @@ class EntityAttachmentItem(BaseModel):
     size_bytes: int
     status: AttachmentStatus
 
+    # Why it cannot be removed from the entity (text for the user), None if it can. Set when listing.
+    removal_refused: str | None = None
+
     model_config = ConfigDict(from_attributes=True)

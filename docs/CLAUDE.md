@@ -911,6 +911,10 @@ Systemet använder en generell attachment-hantering för alla typer av bilagor:
 - Det som är länkat till en leverantörsfaktura eller ett utlägg länkas också till verifikationen, både när den bokförs (även i bokslutet) och
   när en fil läggs till efteråt (`copy_attachments_to_verification` och `link_to_verification` i `invoicing_service.py`).
   Tas filen bort från utlägget eller fakturan ligger den kvar på verifikationen
+- Är verifikationen i en låst period (eller ett stängt år) går filen inte att ta bort, varken från verifikationen eller från
+  utlägget eller fakturan. Att lägga till går i en låst period. Den egna fakturans PDF (`ARCHIVED_PDF`) går aldrig att ta bort.
+  Reglerna finns i `removal_refused` i `invoicing_service.py`, och listan över bilagor har med svaret (`removal_refused`),
+  så att rutan (`components/RemoveAttachmentDialog.tsx`) kan säga varför i stället för att fråga
 - Format: JPG, JPEG, PNG, PDF, GIF
 - Unika filnamn: UUID
 

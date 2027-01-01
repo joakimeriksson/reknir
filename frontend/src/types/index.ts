@@ -788,6 +788,7 @@ export interface EntityAttachment {
   mime_type: string
   size_bytes: number
   status: AttachmentStatus
+  removal_refused?: string | null // why it cannot be removed from what it is linked to
 }
 
 // Backup & Restore

@@ -338,7 +338,7 @@ export default function SupplierInvoiceDetail() {
               emptyState: 'Inga bilagor uppladdade',
               uploadButton: 'Välj fil att ladda upp',
               addMoreButton: 'Lägg till bilaga',
-              deleteConfirm: (f) => `Ta bort bilagan "${f}"?`,
+              deleteTitle: 'Ta bort bilaga',
               uploadSuccess: 'Bilagan har laddats upp',
               uploadError: 'Kunde inte ladda upp bilagan',
               deleteError: 'Kunde inte ta bort bilagan',

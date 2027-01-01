@@ -419,6 +419,7 @@ async def list_expense_attachments(
                     role=link.role,
                     sort_order=link.sort_order,
                     created_at=attachment.created_at,
+                    removal_refused=invoicing_service.removal_refused(db, link, [expense.verification_id]),
                 )
             )
 
@@ -467,6 +468,6 @@ async def unlink_attachment(
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not linked to this expense")
 
-    db.delete(link)
+    invoicing_service.unlink(db, link, [expense.verification_id])
     db.commit()
     return None

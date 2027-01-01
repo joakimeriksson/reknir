@@ -316,13 +316,39 @@ def link_underlag(db: Session, invoice: Invoice | SupplierInvoice, verification_
         _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification_id)
 
 
-def verifications_with_underlag(invoice: SupplierInvoice) -> set[int]:
-    """The verifications that have the documents of a supplier invoice: the one that books the invoice, and with
-    the cash method its payments."""
+def verifications_with_underlag(invoice: Invoice | SupplierInvoice) -> set[int]:
+    """The verifications that the documents of an invoice belong to: the one that books the invoice, and with the
+    cash method its payments."""
     ids = {invoice.invoice_verification_id}
     if invoice.company.accounting_basis == AccountingBasis.CASH:
         ids |= {payment.verification_id for payment in invoice.payments}
     return ids - {None}
+
+
+def removal_refused(db: Session, link: AttachmentLink, verification_ids: Iterable[int | None]) -> str | None:
+    """Why a file cannot be removed from what these verifications book, as a text for the user. None if it can.
+
+    Underlag is räkenskapsinformation and stays once the period is locked. Adding is still allowed then.
+    """
+    if link.role == AttachmentRole.ARCHIVED_PDF:
+        return "Det här är fakturan som den skickades till kunden. Den är underlag i bokföringen och kan inte tas bort."
+    for verification in db.query(Verification).filter(Verification.id.in_(set(verification_ids) - {None})):
+        if verification.fiscal_year.is_closed:
+            return "Räkenskapsåret är stängt. Då kan underlag inte tas bort."
+        through = ledger_service.locked_through(db, verification.company_id)
+        if through and verification.transaction_date <= through:
+            return (
+                f"Bokföringen är låst till och med {through}. Underlag i en låst period kan inte tas bort, men du kan "
+                "lägga till rätt fil bredvid. Måste filen bort kan en administratör flytta låset bakåt."
+            )
+    return None
+
+
+def unlink(db: Session, link: AttachmentLink, verification_ids: Iterable[int | None]) -> None:
+    refused = removal_refused(db, link, verification_ids)
+    if refused:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
+    db.delete(link)
 
 
 def find_duplicate_supplier_invoice(db: Session, supplier: Supplier, invoice_number: str) -> SupplierInvoice | None:

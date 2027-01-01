@@ -441,7 +441,7 @@ export default function ExpenseDetail() {
               emptyState: 'Inget kvitto uppladdat',
               uploadButton: 'Välj fil att ladda upp',
               addMoreButton: 'Lägg till kvitto',
-              deleteConfirm: (f) => `Ta bort kvittot "${f}"?`,
+              deleteTitle: 'Ta bort kvitto',
               uploadSuccess: 'Kvittot har laddats upp',
               uploadError: 'Kunde inte ladda upp kvittot',
               deleteError: 'Kunde inte ta bort kvittot',

@@ -24,7 +24,13 @@ from app.schemas.verification import (
     VerificationResponse,
     VerificationUpdate,
 )
-from app.services import correction_service, fixed_asset_service, ledger_service, year_end_closing_service
+from app.services import (
+    correction_service,
+    fixed_asset_service,
+    invoicing_service,
+    ledger_service,
+    year_end_closing_service,
+)
 
 router = APIRouter()
 
@@ -558,6 +564,7 @@ async def list_verification_attachments(
                     role=link.role,
                     sort_order=link.sort_order,
                     created_at=attachment.created_at,
+                    removal_refused=invoicing_service.removal_refused(db, link, [verification_id]),
                 )
             )
 
@@ -578,14 +585,6 @@ async def unlink_attachment(
 
     await verify_company_access(verification.company_id, current_user, db)
 
-    # Check that fiscal year is open
-    fiscal_year = db.query(FiscalYear).filter(FiscalYear.id == verification.fiscal_year_id).first()
-    if not fiscal_year or fiscal_year.is_closed:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot modify attachments when fiscal year is closed",
-        )
-
     link = (
         db.query(AttachmentLink)
         .filter(
@@ -598,6 +597,6 @@ async def unlink_attachment(
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not linked to this verification")
 
-    db.delete(link)
+    invoicing_service.unlink(db, link, [verification_id])
     db.commit()
     return None

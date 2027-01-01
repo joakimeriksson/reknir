@@ -42,6 +42,10 @@ period, for example in a year that was reopened:
 It is a new row with the reason, so the history shows both. Closed years stay closed.
 A correction that changes declared VAT needs a new VAT return.
 
+Underlag stays too. A file cannot be taken off a verification in a locked period or a
+closed year, nor off the expense or invoice it books. In a locked period files can still
+be added. The PDF of an issued customer invoice can never be taken off.
+
 There is one exception: the year-end closing. Its entries are dated the last day of
 a fiscal year, and their reversals the first day of the next. They pass a lock on
 those two days only (`assert_period_open(..., year_end=True)`). The lock protects
@@ -169,8 +173,8 @@ entries are described in `docs/CLAUDE.md`, section 15. What it enforces:
 
 ## Still by convention, not enforced
 
-- 7-year retention of attachments (deletion is possible for unlinked files, and
-  is logged).
+- 7-year retention of attachments in an open period: a file can be taken off a
+  verification (this is not logged) and then be deleted (this is).
 - Filing: Reknir writes the SRU files for the tax return but does not submit
   them. A return or annual report counts as filed when the user marks it so.
 - The årsredovisning (K2) is made outside Reknir for now. Rapporter has the

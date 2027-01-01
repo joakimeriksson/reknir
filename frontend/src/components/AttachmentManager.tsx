@@ -5,6 +5,7 @@ import { EntityType, AttachmentRole } from '@/types'
 import { attachmentApi, supplierInvoiceApi, expenseApi, verificationApi } from '@/services/api'
 import { useDropZone } from '@/hooks/useDropZone'
 import AttachmentPreviewPanel, { ImageViewer } from './AttachmentPreviewPanel'
+import RemoveAttachmentDialog from './RemoveAttachmentDialog'
 import { useToast } from '@/contexts/ToastContext'
 
 // ============================================================================
@@ -24,7 +25,7 @@ export interface AttachmentManagerLabels {
   emptyState: string            // Message when no attachments
   uploadButton: string          // Button text for first upload
   addMoreButton?: string        // Button text for additional uploads
-  deleteConfirm: (filename: string) => string  // Confirmation message
+  deleteTitle?: string          // Heading when asking before a file is removed
   uploadSuccess?: string        // Success message after upload
   uploadError?: string          // Error message on upload failure
   deleteError?: string          // Error message on delete failure
@@ -90,6 +91,7 @@ export default function AttachmentManager({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [isMinimized, setIsMinimized] = useState(false)
+  const [toRemove, setToRemove] = useState<EntityAttachment | null>(null)
 
   // Select existing file modal state
   const [showSelectModal, setShowSelectModal] = useState(false)
@@ -190,16 +192,6 @@ export default function AttachmentManager({
         continue
       }
       await uploadFile(file)
-    }
-  }
-
-  const handleDelete = async (attachment: EntityAttachment) => {
-    if (!confirm(labels.deleteConfirm(attachment.original_filename))) return
-    try {
-      await onDelete(attachment)
-    } catch (error) {
-      console.error('Failed to delete attachment:', error)
-      showToast(labels.deleteError || 'Kunde inte ta bort bilagan', 'error')
     }
   }
 
@@ -547,7 +539,7 @@ export default function AttachmentManager({
                     if (pendingMode) {
                       onPendingSelectionChange?.(pendingAttachmentIds.filter(id => id !== attachment.attachment_id))
                     } else {
-                      handleDelete(attachment)
+                      setToRemove(attachment)
                     }
                   }}
                   className="p-2 text-red-600 hover:text-red-800"
@@ -614,6 +606,15 @@ export default function AttachmentManager({
           onMinimize={() => setIsMinimized(!isMinimized)}
           onClose={closePreview}
           onDownload={() => handleDownload(previewAttachment)}
+        />
+      )}
+
+      {toRemove && (
+        <RemoveAttachmentDialog
+          attachment={toRemove}
+          title={labels.deleteTitle || 'Ta bort bilaga'}
+          onRemove={() => onDelete(toRemove)}
+          onClose={() => setToRemove(null)}
         />
       )}
 

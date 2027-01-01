@@ -349,7 +349,7 @@ export default function VerificationDetail() {
               emptyState: 'Inga underlag uppladdade',
               uploadButton: 'Välj fil att ladda upp',
               addMoreButton: 'Lägg till underlag',
-              deleteConfirm: (f) => `Ta bort underlaget "${f}"?`,
+              deleteTitle: 'Ta bort underlag',
               uploadSuccess: 'Underlaget har laddats upp',
               uploadError: 'Kunde inte ladda upp underlaget',
               deleteError: 'Kunde inte ta bort underlaget',

@@ -406,6 +406,7 @@ async def list_invoice_attachments(
         .all()
     )
 
+    verifications = invoicing_service.verifications_with_underlag(invoice)
     result = []
     for link in links:
         attachment = db.query(Attachment).filter(Attachment.id == link.attachment_id).first()
@@ -421,6 +422,7 @@ async def list_invoice_attachments(
                     role=link.role,
                     sort_order=link.sort_order,
                     created_at=attachment.created_at,
+                    removal_refused=invoicing_service.removal_refused(db, link, verifications),
                 )
             )
 
@@ -469,13 +471,6 @@ async def unlink_attachment(
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not linked to this invoice")
 
-    # ARCHIVED_PDF is ALWAYS immutable (Swedish bookkeeping law)
-    if link.role == AttachmentRole.ARCHIVED_PDF:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot remove archived invoice PDF (bookkeeping law)",
-        )
-
-    db.delete(link)
+    invoicing_service.unlink(db, link, invoicing_service.verifications_with_underlag(invoice))
     db.commit()
     return None

@@ -396,6 +396,7 @@ async def list_invoice_attachments(
         .all()
     )
 
+    verifications = invoicing_service.verifications_with_underlag(invoice)
     return [
         EntityAttachmentItem(
             link_id=link.id,
@@ -407,6 +408,7 @@ async def list_invoice_attachments(
             mime_type=attachment.mime_type,
             size_bytes=attachment.size_bytes,
             status=attachment.status,
+            removal_refused=invoicing_service.removal_refused(db, link, verifications),
         )
         for link, attachment in links
     ]
@@ -461,7 +463,7 @@ async def unlink_attachment(
             detail=f"Attachment {attachment_id} is not linked to supplier invoice {invoice_id}",
         )
 
-    db.delete(link)
+    invoicing_service.unlink(db, link, invoicing_service.verifications_with_underlag(invoice))
     db.commit()
 
     return None

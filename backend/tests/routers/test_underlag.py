@@ -1,4 +1,5 @@
-"""The receipt of an expense and the files of a supplier invoice are also on the verification."""
+"""The receipt of an expense and the files of a supplier invoice are also on the verification, and stay there once the
+period is locked."""
 
 from datetime import date
 from io import BytesIO
@@ -7,6 +8,7 @@ import pytest
 
 from app.models.account import Account, AccountType
 from app.models.company import AccountingBasis, CompanyForm
+from app.models.compliance import PeriodLock
 from tests.routers.test_invoices import TODAY, books, uploads  # noqa: F401
 
 ACCRUAL, CASH = AccountingBasis.ACCRUAL, AccountingBasis.CASH
@@ -138,3 +140,93 @@ def test_unpaid_invoices_booked_in_the_year_end_closing_have_their_files(books):
     own_pdf = files(b, f"invoices/{sale['id']}")
     assert len(own_pdf) == 1
     assert [files(b, f"verifications/{v.id}") for v in b.verifications()] == [own_pdf, ["faktura.pdf"]]
+
+
+# ---------------------------------------------------------------------------
+# removing
+# ---------------------------------------------------------------------------
+
+
+def lock(b, through=TODAY) -> None:
+    b.db.add(PeriodLock(company_id=b.company.id, locked_through=through))
+    b.db.commit()
+
+
+def refused(b, owner) -> list[str | None]:
+    return [link["removal_refused"] for link in b.call("GET", f"{owner}/attachments")]
+
+
+def assert_stays(b, owner, attachment_id, why) -> None:
+    before = files(b, owner)
+    assert all(why in text for text in refused(b, owner))
+    assert why in b.call("DELETE", f"{owner}/attachments/{attachment_id}", expect=403)["detail"]
+    assert files(b, owner) == before
+
+
+def test_underlag_stays_in_a_locked_period(books):  # noqa: F811
+    b = books()
+    expense = approved_expense(b)
+    receipt = attach(b, expense, "taxi.pdf")
+    verification = booked(b, expense)
+    assert refused(b, expense) == refused(b, verification) == [None]
+
+    lock(b)
+    for owner in (expense, verification):
+        assert_stays(b, owner, receipt, f"låst till och med {TODAY}")
+
+    # what comes late can still be added
+    attach(b, expense, "rätt kvitto.pdf")
+    assert files(b, verification) == ["rätt kvitto.pdf", "taxi.pdf"]
+
+    # an administrator has moved the lock back
+    lock(b, date(TODAY.year - 1, 12, 31))
+    assert refused(b, verification) == [None, None]
+    for owner in (expense, verification):
+        b.call("DELETE", f"{owner}/attachments/{receipt}", expect=204)
+        assert files(b, owner) == ["rätt kvitto.pdf"]
+
+
+@pytest.mark.parametrize("kind", ["invoices", "supplier-invoices"])
+@pytest.mark.parametrize("basis", [ACCRUAL, CASH])
+def test_the_files_of_an_invoice_stay_when_what_books_it_is_locked(books, kind, basis):  # noqa: F811
+    """Kontantmetoden books it when it is paid, so until then there is nothing to protect."""
+    b = books(basis)
+    invoice = b.issued(kind)
+    owner = f"{kind}/{invoice['id']}"
+    if basis == CASH:
+        lock(b)
+        b.call("DELETE", f"{owner}/attachments/{attach(b, owner, 'fel fil.pdf')}", expect=204)
+        lock(b, date(TODAY.year - 1, 12, 31))
+        b.pay(kind, invoice)
+    extra = attach(b, owner, "avtal.pdf")
+    lock(b)
+    b.call("DELETE", f"{owner}/attachments/{extra}", expect=403)
+    assert "avtal.pdf" in files(b, owner)
+
+
+def test_a_receipt_that_is_not_booked_can_be_removed_in_a_locked_period(books):  # noqa: F811
+    b = books()
+    expense = approved_expense(b)
+    receipt = attach(b, expense, "taxi.pdf")
+    lock(b)
+    assert refused(b, expense) == [None]
+    b.call("DELETE", f"{expense}/attachments/{receipt}", expect=204)
+
+
+def test_underlag_stays_in_a_closed_year(books):  # noqa: F811
+    b = books()
+    expense = approved_expense(b)
+    receipt = attach(b, expense, "taxi.pdf")
+    verification = booked(b, expense)
+    b.year.is_closed = True
+    b.db.commit()
+    assert_stays(b, verification, receipt, "Räkenskapsåret är stängt")
+
+
+def test_our_own_invoice_is_never_removed(books):  # noqa: F811
+    b = books()
+    invoice = b.issued("invoices")
+    owner = f"invoices/{invoice['id']}"
+    pdf = b.call("GET", f"{owner}/attachments")[0]["attachment_id"]
+    for place in (owner, f"verifications/{invoice['invoice_verification_id']}"):
+        assert_stays(b, place, pdf, "skickades till kunden")
