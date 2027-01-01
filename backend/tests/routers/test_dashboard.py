@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from app.models.account import Account, AccountType
+from app.models.expense import Expense, ExpenseStatus
 from app.models.fiscal_year import FiscalYear
 
 
@@ -57,3 +58,26 @@ def test_liquidity_defaults_to_the_current_year(client, auth_headers, test_compa
     r = client.get("/api/dashboard/overview", params={"company_id": test_company.id}, headers=auth_headers)
     assert r.status_code == 200, r.text
     assert r.json()["liquidity"] == 1836299.13
+
+
+def test_expenses_that_are_not_paid_out_are_counted(
+    client, auth_headers, db_session, test_company, bank_account_per_year
+):
+    """Submitted and approved ones, with the VAT: that is what the employee gets."""
+    for status, amount in zip(ExpenseStatus, (1, 20, 300, 4000, 50000), strict=True):
+        db_session.add(
+            Expense(
+                company_id=test_company.id,
+                employee_name="Anna",
+                expense_date=date.today(),
+                description="Taxi",
+                amount=Decimal(amount),
+                vat_amount=Decimal("0.10"),
+                status=status,
+            )
+        )
+    db_session.commit()
+
+    r = client.get("/api/dashboard/overview", params={"company_id": test_company.id}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["pending_expenses"] == {"count": 2, "amount": 320.0}

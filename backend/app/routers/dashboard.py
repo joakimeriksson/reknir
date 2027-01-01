@@ -266,7 +266,7 @@ async def get_dashboard_overview(
     )
 
     pending_expenses_count = len(pending_expenses)
-    pending_expenses_amount = sum(float(exp.total_amount) for exp in pending_expenses)
+    pending_expenses_amount = sum(float(exp.amount) for exp in pending_expenses)
 
     # === RECENT VERIFICATIONS ===
 
