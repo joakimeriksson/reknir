@@ -463,6 +463,8 @@ export const attachmentApi = {
   },
   get: (id: number) => api.get<Attachment>(`/attachments/${id}`),
   download: (id: number) => api.get(`/attachments/${id}/content`, { responseType: 'blob' }),
+  previewPdfPage: (id: number, page: number, signal: AbortSignal) =>
+    api.get<Blob>(`/attachments/${id}/preview`, { params: { page }, responseType: 'blob', signal }),
   delete: (id: number) => api.delete(`/attachments/${id}`),
   // All attachments, newest first. The server returns at most 1000 at a time.
   list: async (companyId: number) => {

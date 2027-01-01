@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ArrowLeft, Edit2, Check, X, FileText, DollarSign, BookOpen } from 'lucide-react'
+import { ArrowLeft, Edit2, Check, X, FileText, DollarSign, BookOpen, Loader2, Maximize2, Minimize2 } from 'lucide-react'
 import { expenseApi, accountApi, attachmentApi } from '@/services/api'
 import type { Expense, Account, EntityAttachment } from '@/types'
 import { EntityType } from '@/types'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
 import AttachmentManager from '@/components/AttachmentManager'
+import { ImageViewer } from '@/components/AttachmentPreviewPanel'
 import { useToast } from '@/contexts/ToastContext'
 
 export default function ExpenseDetail() {
@@ -18,8 +19,70 @@ export default function ExpenseDetail() {
   const [expense, setExpense] = useState<Expense | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [attachments, setAttachments] = useState<EntityAttachment[]>([])
+  const [selectedReceiptId, setSelectedReceiptId] = useState<number | null>(null)
+  const [receiptPosition, setReceiptPosition] = useState<{ id: number | null; page: number }>({ id: null, page: 1 })
+  const [largeReceipt, setLargeReceipt] = useState(false)
+  const [receiptPreview, setReceiptPreview] = useState<{
+    id: number
+    page: number
+    pageCount: number
+    url: string | null
+    error: boolean
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(false)
+
+  const selectedReceipt = attachments.find(a => a.attachment_id === selectedReceiptId) ??
+    attachments.find(a => a.mime_type.startsWith('image/') || a.mime_type === 'application/pdf') ??
+    attachments[0]
+  const receiptId = selectedReceipt?.attachment_id
+  const receiptMimeType = selectedReceipt?.mime_type
+  const receiptPage = receiptPosition.id === receiptId ? receiptPosition.page : 1
+  const setReceiptPage = (page: number) => setReceiptPosition({ id: receiptId ?? null, page })
+  const isPdf = receiptMimeType === 'application/pdf'
+  const currentPreview = receiptPreview?.id === receiptId && receiptPreview?.page === receiptPage ? receiptPreview : null
+  const receiptPreviewable = !!receiptMimeType &&
+    (receiptMimeType.startsWith('image/') || receiptMimeType === 'application/pdf')
+
+  useEffect(() => {
+    if (receiptId === undefined || !receiptMimeType || !receiptPreviewable) return
+
+    let cancelled = false
+    let url: string | null = null
+    const controller = new AbortController()
+    setReceiptPreview(null)
+    const request = isPdf
+      ? attachmentApi.previewPdfPage(receiptId, receiptPage, controller.signal)
+      : attachmentApi.download(receiptId)
+    request
+      .then(async response => {
+        if (cancelled) return
+        url = window.URL.createObjectURL(new Blob([response.data], { type: isPdf ? 'image/png' : receiptMimeType }))
+        const image = new Image()
+        image.src = url
+        await image.decode()
+        if (cancelled) return
+        const pageCount = isPdf ? Number(response.headers['x-pdf-page-count']) : 1
+        if (!Number.isInteger(pageCount) || pageCount < receiptPage) throw new Error('Invalid PDF page count')
+        setReceiptPreview({ id: receiptId, page: receiptPage, pageCount, url, error: false })
+      })
+      .catch(error => {
+        if (cancelled) return
+        console.error('Failed to load receipt preview:', error)
+        setReceiptPreview({ id: receiptId, page: receiptPage, pageCount: 0, url: null, error: true })
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (url) window.URL.revokeObjectURL(url)
+    }
+  }, [receiptId, receiptMimeType, receiptPreviewable, isPdf, receiptPage])
+
+  const selectReceipt = (id: number) => {
+    setSelectedReceiptId(id)
+    setReceiptPosition({ id, page: 1 })
+  }
 
   const [formData, setFormData] = useState({
     employee_name: '',
@@ -454,7 +517,55 @@ export default function ExpenseDetail() {
             entityType={EntityType.EXPENSE}
             entityId={parseInt(expenseId!)}
             onAttachmentsChange={loadAttachments}
+            onAttachmentClick={(attachment) => selectReceipt(attachment.attachment_id)}
+            disableInternalPreview
           />
+          {selectedReceipt && (
+            <section className={`bg-white rounded-lg shadow p-4 ${largeReceipt ? 'fixed inset-2 z-50 overflow-auto sm:inset-6' : ''}`}>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="text-lg font-semibold">Förhandsvisning av kvitto</h2>
+                <button type="button" onClick={() => setLargeReceipt(!largeReceipt)} className="flex items-center gap-2 p-2">
+                  {largeReceipt ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  {largeReceipt ? 'Återställ' : 'Förstora'}
+                </button>
+              </div>
+              {attachments.length > 1 && (
+                <select
+                  aria-label="Välj kvitto att förhandsvisa"
+                  className="w-full border border-gray-300 rounded-md p-2 mb-3"
+                  value={selectedReceipt.attachment_id}
+                  onChange={event => selectReceipt(Number(event.target.value))}
+                >
+                  {attachments.map(attachment => (
+                    <option key={attachment.link_id} value={attachment.attachment_id}>
+                      {attachment.original_filename}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {isPdf && (
+                <div className="flex items-center justify-center gap-4 mb-2" aria-label="PDF-sidor">
+                  <button type="button" disabled={receiptPage === 1} onClick={() => setReceiptPage(receiptPage - 1)}>Föregående</button>
+                  <span>Sida {receiptPage}{currentPreview?.url ? ` av ${currentPreview.pageCount}` : ''}</span>
+                  <button type="button" disabled={!currentPreview?.url || receiptPage >= currentPreview.pageCount} onClick={() => setReceiptPage(receiptPage + 1)}>Nästa</button>
+                </div>
+              )}
+              <div className={`${largeReceipt ? 'h-[calc(100dvh-12rem)]' : 'h-[75dvh] min-h-[360px]'} bg-gray-100 rounded overflow-hidden`}>
+                {!receiptPreviewable ? (
+                  <p className="p-4 text-gray-500">Förhandsvisning stöds inte för denna filtyp. Ladda ner filen för att öppna den.</p>
+                ) : !currentPreview ? (
+                  <div role="status" className="flex h-full items-center justify-center gap-2 text-gray-600">
+                    <Loader2 aria-hidden="true" className="h-5 w-5 motion-safe:animate-spin" />
+                    Laddar förhandsvisning…
+                  </div>
+                ) : currentPreview.error ? (
+                  <p role="alert" className="p-4 text-red-600">Kunde inte visa kvittot. Kontrollera filen eller försök ladda ner originalet.</p>
+                ) : currentPreview.url ? (
+                  <ImageViewer key={`${receiptId}:${receiptPage}`} src={currentPreview.url} alt={selectedReceipt.original_filename} />
+                ) : null}
+              </div>
+            </section>
+          )}
         </div>
 
         {/* Sidebar */}
