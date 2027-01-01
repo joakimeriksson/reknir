@@ -1,6 +1,6 @@
 # REKNIR - Utvecklingsplan
 
-## Nuläge (v1.3.2 - Februari 2026)
+## Nuläge (v1.4.0 - December 2026)
 ✅ Komplett bokföringssystem med dubbel bokföring
 ✅ Kundfakturor med PDF och betalningshantering
 ✅ Leverantörsfakturor med bilagor och betalning
@@ -8,7 +8,7 @@
 ✅ Verifikationer med automatisk numrering och sökfiltrering
 ✅ Momsrapportering med XML-export till Skatteverket
 ✅ SIE4 import/export med förhandsvisning och validering
-✅ BAS-kontoplan (BAS 2024, 45 konton)
+✅ BAS-kontoplan (BAS 2024, 61 konton)
 ✅ Kund- och leverantörsregister
 ✅ Konteringsmallar med formelstöd
 ✅ Räkenskapsår-stöd med kontoplan per år
@@ -24,6 +24,12 @@
 ✅ Strukturerad betalningsinformation på företag och faktura
 ✅ Arkiverade PDF:er för bokföringscompliance
 ✅ Hantering av olänkade bilagor
+✅ Bokslut för aktiebolag och enskild firma, med underlag och SRU-filer till deklarationen
+✅ Anläggningsregister med avskrivningar
+✅ Kundreskontra, leverantörsreskontra och kassaflöde per månad
+✅ Periodlås, rättelseverifikationer och behandlingshistorik
+✅ Deadlines för moms, deklaration och årsredovisning på översikten
+✅ AI-assistent och MCP-server, med förslag som en person godkänner
 
 ---
 
@@ -51,10 +57,10 @@
   - Bulk-import av leverantörsfakturor
 
 - [ ] **Notifikationer**
-  - Förfallna fakturor
-  - Utlägg som väntar på godkännande
-  - Lågt saldo på bankkonto
-  - Kommande momsredovisning
+  - [x] Förfallna fakturor (på översikten)
+  - [x] Utlägg som väntar på godkännande (på översikten)
+  - [ ] Lågt saldo på bankkonto
+  - [x] Kommande momsredovisning (på översikten)
 
 ### 1.2 Rapporter & Export
 - [x] **Momsrapportering**
@@ -89,7 +95,7 @@
 
 ### 1.3 Data & Säkerhet
 - [x] **Backup-funktionalitet** (v1.3.0)
-  - [x] Automatiska backuper (cron-baserat) *(enbart databas, ej bilagor)*
+  - [x] Automatiska backuper (cron-baserat) *(databas och alla filer)*
   - [x] Manuell backup/restore via GUI
   - [x] Export av hela databasen (databas + bilagor i .tar.gz)
   - [x] Kalenderbaserad backup-väljare
@@ -97,15 +103,18 @@
   - [x] CLI-stöd (`backup create`, `backup list`, `backup restore`)
   - [x] Metadata per backup (version, schema, storlek)
 
-- [ ] **Audit log** (v1.3.1)
-  - Logga alla ändringar
-  - Visa ändringshistorik per post
-  - Spårbarhet för revision
+- [x] **Audit log** (v1.3.5)
+  - [x] Logga ändringar: vem, när och vad
+  - [x] Visa ändringshistorik per verifikation, och för hela företaget under Företagsinställningar
+  - [x] Spårbarhet för revision
+  - [ ] Logga när ett underlag tas bort från en verifikation i en öppen period
 
-- [ ] **Datavalidering** (v1.3.2)
-  - Varningar för obalanserade verifikationer
-  - Kontroll av momssatser
-  - Validering vid periodavslut
+- [ ] **Datavalidering**
+  - [x] Obalanserade verifikationer vägras
+  - [x] Kontroll av momssatser på kundfakturor
+  - [ ] Kontroll av momssatser på leverantörsfakturor från Sverige
+  - [x] Kontroller vid bokslut
+  - [ ] Kontroller när en period låses
 
 ---
 
@@ -152,10 +161,10 @@
     som programmet anger, vilket behöver skyddas mot att användas för att nå det egna nätverket
   - [ ] Godkänna flera förslag på en gång
 
-- [ ] **OCR för leverantörsfakturor**
-  - Automatisk läsning av fakturor
-  - Extrahera belopp, datum, leverantör
-  - Föreslå kontering
+- [x] **Läsning av leverantörsfakturor** (med AI-assistenten eller ett AI-program)
+  - [x] Läsa fakturan från PDF eller bild
+  - [x] Hämta ut belopp, datum och leverantör
+  - [x] Föreslå kontering
 
 - [ ] **Smart konteringsförslag**
   - ML-baserade förslag baserat på historik
@@ -186,7 +195,8 @@
 
 - [ ] **Godkännandeflöden**
   - Konfiguerbara godkännandesteg
-  - Attestering av utlägg och fakturor
+  - [x] Godkännande av utlägg
+  - [ ] Attestering av fakturor
   - E-postsignering av dokument
 
 ### 3.2 Multi-company
@@ -240,6 +250,7 @@
   - Prognoser
 
 - [ ] **Kassaflödesanalys**
+  - [x] Kassaflöde per månad ur bokföringen
   - Framtida kassaflöde baserat på fakturor
   - Likviditetsprognos
   - Betalningsplanering
@@ -284,8 +295,10 @@
 
 ### 4.4 Analyser & BI
 - [ ] **Avancerad analys**
-  - Drill-down i rapporter
-  - Jämförelse mellan år
+  - [x] Drill-down från huvudboken och översiktens graf till verifikationen
+  - [ ] Drill-down från balans- och resultaträkningen
+  - [x] Jämförelse med året före i resultaträkningens PDF
+  - [ ] Jämförelse mellan år i de andra rapporterna
   - Trendanalyser
 
 - [ ] **Grafiska rapporter**
@@ -301,10 +314,10 @@
 - [ ] **Caching (Redis)**
   - Cachea rapporter och aggregeringar
   - Session-hantering
-  - Rate limiting
+  - [x] Rate limiting (i nginx, utan Redis)
 
 - [ ] **Databasoptimering**
-  - Index på ofta använda fält
+  - [x] Index på ofta använda fält
   - Query-optimering
   - Partitionering av stora tabeller
 
@@ -331,7 +344,7 @@
 
 ### DevOps
 - [ ] **CI/CD pipeline**
-  - Automatiska tester
+  - [x] Automatiska tester (GitHub Actions)
   - Automated deployment
   - Docker orchestration (Kubernetes?)
 
@@ -354,19 +367,19 @@
 2. Förbättrad sökning & filtrering (delvis ✅ - sortering + verifikationssök)
 3. PDF-export av rapporter (delvis ✅ - Balansrapport, Resultaträkning, Huvudbok; kvar: Momsrapport)
 4. ~~Backup-funktionalitet~~ ✅ (v1.3.0)
-5. Audit log (v1.3.1)
+5. ~~Audit log~~ ✅ (v1.3.5)
 
 ### Q2 2025 - Användbarhet (v1.2)
 1. Batch-operationer
-2. Notifikationer
+2. Notifikationer (delvis ✅ - på översikten; kvar: lågt saldo)
 3. Excel-export
-4. Datavalidering (v1.3.2)
+4. Datavalidering (delvis ✅)
 5. Förbättrad momsrapportering
 
 ### Q3 2025 - Automatisering (v2.0)
 1. Återkommande fakturor
 2. E-postutskick av fakturor
-3. OCR för leverantörsfakturor
+3. ~~Läsning av leverantörsfakturor~~ ✅ (med AI)
 4. Bankintegration (basic)
 
 ### Q4 2025 - Tillväxt (v2.5)
@@ -393,15 +406,17 @@
 - [ ] Keyboard shortcuts (Ctrl+S för spara, etc.)
 
 ### Datakvalitet
-- [ ] Default värden för nya poster
+- [x] Default värden för nya poster (datum, förfallodatum och moms)
 - [ ] Validera OCR-nummer
 - [ ] Validera organisationsnummer
 - [x] Automatisk beräkning av förfallodatum
+- [ ] Bokförda utlägg ska inte gå att ändra eller radera (knapparna är dolda, men API:et tillåter det)
+- [ ] Ett utlägg vars verifikation är vänd ska inte gå att markera som utbetalt
 
 ### Rapporter
 - [ ] Årsöversikt på dashboard
-- [ ] Kundreskontra
-- [ ] Leverantörsreskontra
+- [x] Kundreskontra
+- [x] Leverantörsreskontra
 - [x] Huvudbok per konto (inkl. PDF-export)
 
 ### Export
@@ -419,16 +434,16 @@
    - [ ] E2E-tester för kritiska flöden
 
 2. **Dokumentation**
-   - API-dokumentation (Swagger/OpenAPI)
-   - Utvecklardokumentation
-   - Användarmanual
+   - [x] API-dokumentation (Swagger/OpenAPI)
+   - [x] Utvecklardokumentation
+   - [x] Användarmanual (wikin)
 
 3. **Säkerhet**
    - Input sanitization
    - SQL injection prevention (redan ORM, men dubbelkolla)
    - XSS prevention
    - CSRF protection
-   - Rate limiting
+   - [x] Rate limiting (i nginx)
 
 4. **Error handling**
    - Bättre error boundaries i React
@@ -440,8 +455,8 @@
 ## Community & Open Source
 
 ### Om projektet ska bli open source:
-- [ ] Välj licens (GPL, MIT, Apache?)
-- [ ] Contributing guidelines
+- [x] Välj licens (BSD 3-Clause)
+- [x] Contributing guidelines
 - [ ] Code of conduct
 - [ ] Issue templates
 - [ ] PR templates
@@ -450,7 +465,7 @@
 ### Community building:
 - [ ] Discord/Slack server
 - [ ] Forum för support
-- [ ] Wiki för dokumentation
+- [x] Wiki för dokumentation
 - [ ] Video tutorials
 
 ---
@@ -481,6 +496,6 @@
 
 ---
 
-**Senast uppdaterad:** 2026-12-20
+**Senast uppdaterad:** 2027-01-01
 **Version:** 1.4.0
 **Status:** Funktionell MVP - lämplig för testning och utveckling, ej för produktionsdrift ännu
