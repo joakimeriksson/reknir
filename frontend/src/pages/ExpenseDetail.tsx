@@ -8,10 +8,11 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
 import AttachmentManager from '@/components/AttachmentManager'
 import { useToast } from '@/contexts/ToastContext'
+import { getErrorMessage } from '@/utils/errors'
 
 export default function ExpenseDetail() {
   const { expenseId } = useParams<{ expenseId: string }>()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const navigate = useNavigate()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
@@ -123,7 +124,7 @@ export default function ExpenseDetail() {
     const liabilityAccounts = accounts.filter(a => a.account_number >= 2890 && a.account_number < 2900)
 
     if (liabilityAccounts.length === 0) {
-      showToast('Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.', 'error')
+      showMessage('Utlägget kunde inte bokföras', 'Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.')
       return
     }
 
@@ -148,9 +149,9 @@ export default function ExpenseDetail() {
       await expenseApi.book(parseInt(expenseId!), employeePayableAccountId)
       await loadExpense()
       showToast('Utlägget har bokförts och en verifikation har skapats', 'success')
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to book:', error)
-      showToast(`Kunde inte bokföra: ${error.response?.data?.detail || error.message}`, 'error')
+      showMessage('Utlägget kunde inte bokföras', getErrorMessage(error))
     }
   }
 
@@ -162,7 +163,7 @@ export default function ExpenseDetail() {
     const bankAccount = accounts.find(a => a.account_number === 1930)
 
     if (!bankAccount) {
-      showToast('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.', 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', 'Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.')
       return
     }
 
@@ -170,9 +171,9 @@ export default function ExpenseDetail() {
       await expenseApi.markPaid(parseInt(expenseId!), paidDate, bankAccount.id)
       await loadExpense()
       showToast('Utlägget har markerats som utbetalt och en verifikation har skapats', 'success')
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to mark paid:', error)
-      showToast(`Kunde inte markera som utbetald: ${error.response?.data?.detail || error.message}`, 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', getErrorMessage(error))
     }
   }
 

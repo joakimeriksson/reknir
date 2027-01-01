@@ -8,10 +8,11 @@ import { InvoiceStatus, PaymentStatus } from '@/types'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
 import { useToast } from '@/contexts/ToastContext'
+import { getErrorMessage } from '@/utils/errors'
 
 export default function InvoiceDetail() {
   const { invoiceId } = useParams<{ invoiceId: string }>()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const navigate = useNavigate()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
@@ -81,9 +82,9 @@ export default function InvoiceDetail() {
         ? 'Fakturan är färdigställd och bokförd. Ladda ner PDF:en och skicka den till kunden.'
         : 'Fakturan är färdigställd. Ladda ner PDF:en och skicka den till kunden.'
       showToast(successMessage, 'success')
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to send invoice:', error)
-      showToast(`Kunde inte färdigställa fakturan: ${error.response?.data?.detail || error.message}`, 'error')
+      showMessage('Fakturan kunde inte färdigställas', getErrorMessage(error))
     }
   }
 

@@ -100,7 +100,7 @@ function ReceiptDropZone({
 
 export default function Expenses() {
   const navigate = useNavigate()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
   const [expenses, setExpenses] = useState<Expense[]>([])
@@ -317,7 +317,7 @@ export default function Expenses() {
     const bankAccount = accounts.find(a => a.account_number === 1930)
 
     if (!bankAccount) {
-      showToast('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.', 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', 'Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.')
       return
     }
 
@@ -327,7 +327,7 @@ export default function Expenses() {
       showToast('Utlägget har markerats som utbetalt och en verifikation har skapats', 'success')
     } catch (error) {
       console.error('Failed to mark expense as paid:', error)
-      showToast(`Kunde inte markera utlägget som utbetalat: ${getErrorMessage(error, 'Unknown error')}`, 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', getErrorMessage(error))
     }
   }
 
@@ -338,7 +338,7 @@ export default function Expenses() {
     )
 
     if (liabilityAccounts.length === 0) {
-      showToast('Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.', 'error')
+      showMessage('Utlägget kunde inte bokföras', 'Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.')
       return
     }
 
@@ -366,7 +366,7 @@ export default function Expenses() {
       showToast('Utlägget har bokförts och en verifikation har skapats', 'success')
     } catch (error) {
       console.error('Failed to book expense:', error)
-      showToast(`Kunde inte bokföra utlägget: ${getErrorMessage(error, 'Unknown error')}`, 'error')
+      showMessage('Utlägget kunde inte bokföras', getErrorMessage(error))
     }
   }
 

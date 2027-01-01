@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { CheckCircle, XCircle, Info, X } from 'lucide-react';
+import SimpleDialog from '@/components/SimpleDialog';
 
 type ToastType = 'success' | 'error' | 'info';
 
@@ -11,6 +12,8 @@ interface Toast {
 
 interface ToastContextType {
   showToast: (message: string, type?: ToastType) => void;
+  /** A box that stays until it is closed, for what the user has to act on. */
+  showMessage: (title: string, message: string) => void;
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
@@ -50,6 +53,10 @@ const toastConfig = {
 export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
+  const [box, setBox] = useState<{ title: string; message: string } | null>(null);
+  const closeBox = useCallback(() => setBox(null), []);
+  const showMessage = useCallback((title: string, message: string) => setBox({ title, message }), []);
+
   const removeToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -62,7 +69,7 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
   }, [removeToast]);
 
   return (
-    <ToastContext.Provider value={{ showToast }}>
+    <ToastContext.Provider value={{ showToast, showMessage }}>
       {children}
       <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none">
         {toasts.map((toast) => {
@@ -85,6 +92,22 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
           );
         })}
       </div>
+      {box && (
+        <SimpleDialog
+          title={box.title}
+          tone="info"
+          icon={Info}
+          widthClass="max-w-md"
+          onClose={closeBox}
+          footer={
+            <button type="button" onClick={closeBox} className="btn btn-primary">
+              Stäng
+            </button>
+          }
+        >
+          <p className="text-gray-700">{box.message}</p>
+        </SimpleDialog>
+      )}
     </ToastContext.Provider>
   );
 };

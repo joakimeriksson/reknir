@@ -91,7 +91,7 @@ Forms accept optional `pendingAttachmentIds` prop. If provided, uses controlled 
 DraggableModal renders one JSX tree for all layouts. Children stay mounted when switching between floating/split-view.
 
 ### Messages and questions
-Use `SimpleDialog`, not `window.confirm` or `alert`. With `tone` and `icon` it gets a coloured header: `danger` (red) only before something is removed for good, `info` (blue) for other messages. Without them the header is white, as in `PaymentDialog`. `RemoveAttachmentDialog` uses both tones.
+Use `showMessage(title, text)` from `useToast()` for a message that the user has to act on, such as why an invoice was not booked. It stays until it is closed. `showToast` is for short confirmations. For questions, use `SimpleDialog`, not `window.confirm` or `alert`. With `tone` and `icon` it gets a coloured header: `danger` (red) only before something is removed for good, `info` (blue) for other messages. Without them the header is white, as in `PaymentDialog`. `RemoveAttachmentDialog` uses both tones.
 
 ## Files
 

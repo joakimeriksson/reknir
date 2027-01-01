@@ -13,7 +13,7 @@ import { useToast } from '@/contexts/ToastContext'
 
 export default function SupplierInvoiceDetail() {
   const { invoiceId } = useParams<{ invoiceId: string }>()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const navigate = useNavigate()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
@@ -85,7 +85,7 @@ export default function SupplierInvoiceDetail() {
       showToast(successMessage, 'success')
     } catch (error) {
       console.error('Failed to register:', error)
-      showToast(`Kunde inte registrera: ${getErrorMessage(error, 'Unknown error')}`, 'error')
+      showMessage('Leverantörsfakturan kunde inte registreras', getErrorMessage(error))
     }
   }
 

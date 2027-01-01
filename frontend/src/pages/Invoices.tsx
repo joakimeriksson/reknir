@@ -22,7 +22,7 @@ import { getErrorMessage } from '@/utils/errors'
 
 export default function Invoices() {
   const navigate = useNavigate()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([])
@@ -188,11 +188,11 @@ export default function Invoices() {
         `Faktura ${confirmSendInvoice.invoice_number} är färdigställd${selectedCompany?.accounting_basis === 'accrual' ? ' och bokförd' : ''}. Ladda ner PDF:en och skicka den till kunden.`,
         'success'
       )
-      setConfirmSendInvoice(null)
     } catch (error) {
       console.error('Failed to send invoice:', error)
-      showToast(getErrorMessage(error, 'Kunde inte färdigställa fakturan'), 'error')
+      showMessage('Fakturan kunde inte färdigställas', getErrorMessage(error))
     } finally {
+      setConfirmSendInvoice(null)
       setSendingInvoice(false)
     }
   }
@@ -204,13 +204,11 @@ export default function Invoices() {
     try {
       await supplierInvoiceApi.register(confirmRegisterSupplierInvoice.id)
       await loadInvoices()
-      setConfirmRegisterSupplierInvoice(null)
     } catch (error) {
       console.error('Failed to register supplier invoice:', error)
-      showToast(getErrorMessage(error, selectedCompany?.accounting_basis === 'accrual'
-        ? 'Kunde inte bokföra leverantörsfakturan'
-        : 'Kunde inte registrera leverantörsfakturan'), 'error')
+      showMessage('Leverantörsfakturan kunde inte registreras', getErrorMessage(error))
     } finally {
+      setConfirmRegisterSupplierInvoice(null)
       setRegisteringSupplierInvoice(false)
     }
   }

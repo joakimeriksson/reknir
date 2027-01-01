@@ -21,7 +21,7 @@ export default function RemoveAttachmentDialog({ attachment, title, onRemove, on
     try {
       await onRemove()
     } catch (error) {
-      setRefused(getErrorMessage(error, 'Något gick fel. Försök igen om en stund.'))
+      setRefused(getErrorMessage(error))
       setRemoving(false)
       return
     }
