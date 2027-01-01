@@ -1632,7 +1632,7 @@ def book_cutoff(
     still belongs to it, so the user has said that they will correct that declaration."""
     from app.models.default_account import DefaultAccountType
     from app.models.invoice import Invoice, InvoicePayment, SupplierInvoice, SupplierInvoicePayment
-    from app.services import default_account_service
+    from app.services import default_account_service, invoicing_service
 
     lock_for_booking(db, closing)
     assert_editable(closing)
@@ -1669,6 +1669,7 @@ def book_cutoff(
                 year_end=after_declaration or not any(vats.values()),
             )
             inv.invoice_verification_id = verification.id
+            invoicing_service.link_underlag(db, inv, verification.id)
             booked.append(verification)
 
             # payments after the year end already booked with the cash method

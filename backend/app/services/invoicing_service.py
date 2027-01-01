@@ -257,9 +257,7 @@ def pay_invoice(db: Session, invoice: Invoice, payment: MarkPaidRequest) -> Veri
     verification = create_invoice_payment_verification(
         db, invoice, payment.paid_date, amount, payment.bank_account_id, company.accounting_basis
     )
-    pdf = archived_pdf(db, invoice.id)
-    if pdf:  # bokföringsunderlag
-        _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification.id)
+    link_underlag(db, invoice, verification.id)
     db.add(
         InvoicePayment(
             invoice_id=invoice.id,
@@ -308,6 +306,14 @@ def link_to_verification(db: Session, link: AttachmentLink, verification_id: int
     if db.query(AttachmentLink.id).filter_by(**on_verification).first() is None:
         db.add(AttachmentLink(**on_verification, role=AttachmentRole.ORIGINAL, sort_order=link.sort_order))
     db.flush()
+
+
+def link_underlag(db: Session, invoice: Invoice | SupplierInvoice, verification_id: int) -> None:
+    """Put the invoice itself on a verification that books it: our own PDF, or the files from the supplier."""
+    if isinstance(invoice, SupplierInvoice):
+        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification_id)
+    elif pdf := archived_pdf(db, invoice.id):
+        _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification_id)
 
 
 def verifications_with_underlag(invoice: SupplierInvoice) -> set[int]:
@@ -411,7 +417,7 @@ def register_supplier_invoice(db: Session, invoice: SupplierInvoice) -> Verifica
     if invoice.company.accounting_basis == AccountingBasis.ACCRUAL:
         verification = create_supplier_invoice_verification(db, invoice)
         invoice.invoice_verification_id = verification.id
-        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification.id)
+        link_underlag(db, invoice, verification.id)
     invoice.status = InvoiceStatus.ISSUED
     db.flush()
     return verification
@@ -428,7 +434,7 @@ def pay_supplier_invoice(db: Session, invoice: SupplierInvoice, payment: MarkPai
         db, invoice, payment.paid_date, amount, payment.bank_account_id, basis
     )
     if basis == AccountingBasis.CASH:
-        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification.id)
+        link_underlag(db, invoice, verification.id)
     db.add(
         SupplierInvoicePayment(
             supplier_invoice_id=invoice.id,

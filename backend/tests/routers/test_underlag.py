@@ -1,11 +1,12 @@
 """The receipt of an expense and the files of a supplier invoice are also on the verification."""
 
+from datetime import date
 from io import BytesIO
 
 import pytest
 
 from app.models.account import Account, AccountType
-from app.models.company import AccountingBasis
+from app.models.company import AccountingBasis, CompanyForm
 from tests.routers.test_invoices import TODAY, books, uploads  # noqa: F401
 
 ACCRUAL, CASH = AccountingBasis.ACCRUAL, AccountingBasis.CASH
@@ -117,3 +118,23 @@ def test_a_file_on_a_supplier_invoice_that_is_not_booked_is_only_there(books):  
     attach(b, owner, "faktura.pdf")
     assert files(b, owner) == ["faktura.pdf"]
     assert b.verifications() == []
+
+
+def test_unpaid_invoices_booked_in_the_year_end_closing_have_their_files(books):  # noqa: F811
+    """Kontantmetoden: our own PDF on a customer invoice, the supplier's file on the other."""
+    b = books(CASH)
+    last = TODAY.year - 1
+    b.company.company_form = CompanyForm.LIMITED_COMPANY
+    b.year.year, b.year.label = last, str(last)
+    b.year.start_date, b.year.end_date = date(last, 1, 1), date(last, 12, 31)
+    b.db.commit()
+    day = date(last, 12, 10)
+    sale, purchase = b.issued("invoices", day=day), b.issued("supplier-invoices", day=day)
+    attach(b, f"supplier-invoices/{purchase['id']}", "faktura.pdf")
+
+    b.call("POST", f"fiscal-years/{b.year.id}/closing/start")
+    b.call("POST", f"fiscal-years/{b.year.id}/closing/cash-method-cutoff")
+
+    own_pdf = files(b, f"invoices/{sale['id']}")
+    assert len(own_pdf) == 1
+    assert [files(b, f"verifications/{v.id}") for v in b.verifications()] == [own_pdf, ["faktura.pdf"]]

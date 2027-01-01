@@ -908,7 +908,7 @@ docker compose exec backend alembic revision --autogenerate -m "beskrivning"
 Systemet använder en generell attachment-hantering för alla typer av bilagor:
 - Hanteras via `/api/attachments/` endpoints
 - Kan länkas till verifikationer, leverantörsfakturor, utlägg, räkenskapsår etc.
-- Det som är länkat till en leverantörsfaktura eller ett utlägg länkas också till verifikationen, både när den bokförs och
+- Det som är länkat till en leverantörsfaktura eller ett utlägg länkas också till verifikationen, både när den bokförs (även i bokslutet) och
   när en fil läggs till efteråt (`copy_attachments_to_verification` och `link_to_verification` i `invoicing_service.py`).
   Tas filen bort från utlägget eller fakturan ligger den kvar på verifikationen
 - Format: JPG, JPEG, PNG, PDF, GIF
