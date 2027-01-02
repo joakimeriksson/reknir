@@ -597,12 +597,17 @@ class TestImportBasChart:
         assert {d.account_type: d.account_id for d in defaults} == before
 
     def test_posting_templates_have_their_lines_when_the_first_year_is_empty(
-        self, client, db_session, factory, test_user, auth_headers
+        self, client, db_session, factory, test_user, auth_headers, monkeypatch
     ):
+        # The real ones are in database/, which is not in the image that the tests run in
+        line = {"account_number": 1930, "formula": "{total}", "description": "Bank", "sort_order": 0}
+        names = {"name": "Hyra", "description": "Hyra", "default_series": "A", "default_journal_text": "Hyra"}
+        monkeypatch.setattr("app.cli.load_posting_templates", lambda: [{**names, "lines": [line]}])
+
         company = factory.create_company(user=test_user)
         factory.create_fiscal_year(company, 2025)
         second = factory.create_fiscal_year(company, 2026)
         self.call(client, auth_headers, company, f"seed-bas?fiscal_year_id={second.id}")
         self.call(client, auth_headers, company, "seed-templates")
-        templates = db_session.query(PostingTemplate).filter(PostingTemplate.company_id == company.id).all()
-        assert templates and all(t.template_lines for t in templates)
+        template = db_session.query(PostingTemplate).filter(PostingTemplate.company_id == company.id).one()
+        assert [line.account_number for line in template.template_lines] == [1930]
