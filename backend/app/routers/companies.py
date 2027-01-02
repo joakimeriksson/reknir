@@ -420,10 +420,11 @@ def seed_bas_accounts(
 
     db.commit()
 
-    # Also initialize default account mappings
-    default_account_service.initialize_default_accounts_from_existing(db, company_id, fiscal_year_id)
-
-    defaults_count = db.query(DefaultAccount).filter(DefaultAccount.company_id == company_id).count()
+    # The default accounts apply to the whole company, so what has been chosen for another year stays
+    chosen_defaults = db.query(DefaultAccount).filter(DefaultAccount.company_id == company_id)
+    if chosen_defaults.count() == 0:
+        default_account_service.initialize_default_accounts_from_existing(db, company_id, fiscal_year_id)
+    defaults_count = chosen_defaults.count()
 
     return {
         "message": f"Successfully seeded {len(created_accounts)} BAS 2024 accounts for fiscal year {fiscal_year.label} and configured {defaults_count} default account mappings",
@@ -460,13 +461,8 @@ def seed_posting_templates(
             detail="You don't have access to this company",
         )
 
-    # Get the first fiscal year for this company to find accounts
-    # Posting templates are company-wide but need to reference accounts from a fiscal year
-    fiscal_year = (
-        db.query(FiscalYear).filter(FiscalYear.company_id == company_id).order_by(FiscalYear.start_date).first()
-    )
-
-    if not fiscal_year:
+    # Posting templates are company-wide but need accounts, which belong to a fiscal year
+    if db.query(FiscalYear).filter(FiscalYear.company_id == company_id).count() == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Company must have at least one fiscal year with accounts before seeding templates",
@@ -500,14 +496,10 @@ def seed_posting_templates(
 
             # Create template lines
             for line_data in template_data["lines"]:
-                # Verify account exists in this fiscal year
+                # Verify account exists, in any year: the first one may be empty
                 account_exists = (
                     db.query(Account)
-                    .filter(
-                        Account.company_id == company_id,
-                        Account.fiscal_year_id == fiscal_year.id,
-                        Account.account_number == line_data["account_number"],
-                    )
+                    .filter(Account.company_id == company_id, Account.account_number == line_data["account_number"])
                     .first()
                 )
 

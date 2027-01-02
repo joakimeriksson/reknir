@@ -136,7 +136,7 @@ export const companyApi = {
     ),
   getBasAccounts: () => api.get<{ version: string; description: string; accounts: unknown[] }>('/companies/bas-accounts'),
   seedBas: (id: number, fiscalYearId: number) =>
-    api.post(`/companies/${id}/seed-bas`, null, { params: { fiscal_year_id: fiscalYearId } }),
+    api.post<{ accounts_created: number }>(`/companies/${id}/seed-bas`, null, { params: { fiscal_year_id: fiscalYearId } }),
   seedTemplates: (id: number) => api.post(`/companies/${id}/seed-templates`),
   uploadLogo: (id: number, file: File) => {
     const formData = new FormData()

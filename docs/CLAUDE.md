@@ -76,6 +76,11 @@ Under onboarding när ett företag skapas:
      - Konteringsmallar skapas: `POST /api/companies/{id}/seed-templates`
    - **NEJ**: Inga konton skapas, användaren lägger till egna konton senare
 
+Ett företag som skapas senare (Systeminställningar) får samma fråga när dess första räkenskapsår skapas i inställningarna
+(`components/settings/ImportBasDialog.tsx`). Sidan Kontoplan har en knapp så länge det valda året saknar konton: den kopierar
+kontoplanen från året före, eller importerar BAS om det inte finns något att kopiera. Alla tre använder `importBasChart` i
+`utils/basChart.ts`. Standardkonton och konteringsmallar gäller hela företaget, så de som redan finns ändras inte.
+
 **Viktigt**: Alla konton i första räkenskapsåret skapas med `fiscal_year_id` satt till det nya räkenskapsårets ID.
 
 #### Skapa nytt räkenskapsår (Efterföljande år)
@@ -83,7 +88,7 @@ Under onboarding när ett företag skapas:
 När ett nytt räkenskapsår skapas i Settings:
 1. Användaren skapar räkenskapsåret: `POST /api/fiscal-years/`
 2. **Automatiskt**: Frontend anropar `POST /api/fiscal-years/{new_fy_id}/copy-chart-of-accounts`
-   (`fiscal_year_service.copy_chart_of_accounts`)
+   (`fiscal_year_service.copy_chart_of_accounts`). Finns inget att kopiera frågar Reknir om BAS-kontoplanen ska importeras
    - Backend tar närmast föregående räkenskapsår (eller `source_fiscal_year_id`); det nya året måste sakna konton
    - Alla konton kopieras från föregående år till det nya året
    - Varje konto får ett nytt `id` men behåller samma `account_number` och `sru_code`
