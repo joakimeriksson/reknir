@@ -129,7 +129,6 @@ DATABASE_URL="postgresql://reknir:reknir@localhost:5432/reknir" pixi run seed-te
 
 | Script | Description |
 |--------|-------------|
-| `setup-local.sh` | Interactive setup for local development environment |
 | `factory-reset.sh` | Reset database with options: quick reset, full reset, or reset with demo data |
 | `deploy.sh` | Production deployment script |
 
