@@ -17,6 +17,10 @@ from app.models.user import User
 from app.models.verification import TransactionLine, Verification
 
 
+class BookingError(ValueError):
+    """Something must be corrected before this can be booked. The text is shown to the user."""
+
+
 class PeriodLockedError(Exception):
     """A transaction date falls in a locked period."""
 

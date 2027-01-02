@@ -10,7 +10,7 @@ import hashlib
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func
@@ -32,10 +32,11 @@ from app.models.invoice import (
 from app.models.user import User
 from app.models.verification import Verification
 from app.schemas.invoice import InvoiceCreate, MarkPaidRequest, SupplierInvoiceCreate
-from app.services import ledger_service, reverse_charge
+from app.services import correction_service, ledger_service, reverse_charge
 from app.services.attachment_service import ATTACHMENTS_DIR
 from app.services.invoice_service import (
     NOT_VAT_REGISTERED,
+    ORE,
     create_invoice_payment_verification,
     create_invoice_verification,
     create_supplier_invoice_payment_verification,
@@ -177,22 +178,28 @@ def issue_invoice(db: Session, invoice: Invoice, user: User, archive_pdf: bool =
     # Update status BEFORE generating PDF so it shows correct status
     invoice.status = InvoiceStatus.ISSUED
     invoice.sent_at = datetime.now()
-    pdf = _archive_pdf(db, invoice, company, user) if archive_pdf else None
-    if pdf:
-        _link_archived_pdf(db, pdf, EntityType.INVOICE, invoice.id)
-
+    # Book first: a PDF is a file on disk, and would be left there if the booking is refused
     verification = None
     if company.accounting_basis == AccountingBasis.ACCRUAL:
         verification = create_invoice_verification(db, invoice)
         invoice.invoice_verification_id = verification.id
-        if pdf:  # bokföringsunderlag
+    if archive_pdf:
+        pdf = _archive_pdf(db, invoice, company, user)
+        _link_archived_pdf(db, pdf, EntityType.INVOICE, invoice.id)
+        if verification:  # bokföringsunderlag
             _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification.id)
     db.flush()
     return verification
 
 
 def _payment_amount(invoice: Invoice | SupplierInvoice, payment: MarkPaidRequest) -> Decimal:
-    return payment.paid_amount if payment.paid_amount else invoice.total_amount - invoice.paid_amount
+    """What was paid, as the bank has it: also more than what is left on the invoice."""
+    if payment.paid_amount is None:
+        return invoice.total_amount - invoice.paid_amount
+    amount = payment.paid_amount.quantize(ORE, rounding=ROUND_HALF_UP)
+    if amount <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Beloppet måste vara större än noll")
+    return amount
 
 
 def _note_payment(invoice: Invoice | SupplierInvoice, payment: MarkPaidRequest, amount: Decimal, verification) -> None:
@@ -211,6 +218,32 @@ def _check_payable(invoice: Invoice | SupplierInvoice) -> None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot pay cancelled invoice")
 
 
+def cancel(db: Session, invoice: Invoice | SupplierInvoice, user: User | None) -> Verification | None:
+    """Cancel an invoice that nothing has been paid on. If it is booked, the verification is reversed.
+
+    Returns the reversal, or None when there was nothing to reverse: a draft, an invoice that the
+    cash method books when it is paid, or a verification that someone has already reversed.
+    """
+    if invoice.status == InvoiceStatus.CANCELLED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Fakturan är redan makulerad")
+    if invoice.payment_status != PaymentStatus.UNPAID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="En faktura med betalningar kan inte makuleras"
+        )
+    reversal = None
+    booked = db.get(Verification, invoice.invoice_verification_id) if invoice.invoice_verification_id else None
+    if booked is not None and booked.reversed_by_verification_id is None:
+        try:
+            reversal = correction_service.reverse(db, booked, user)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=f"Fakturan kan inte makuleras: {e}"
+            ) from e
+    invoice.status = InvoiceStatus.CANCELLED
+    db.flush()
+    return reversal
+
+
 def pay_invoice(db: Session, invoice: Invoice, payment: MarkPaidRequest) -> Verification:
     """Book a payment from the customer, the whole rest if no amount is given."""
     _check_payable(invoice)
@@ -224,9 +257,7 @@ def pay_invoice(db: Session, invoice: Invoice, payment: MarkPaidRequest) -> Veri
     verification = create_invoice_payment_verification(
         db, invoice, payment.paid_date, amount, payment.bank_account_id, company.accounting_basis
     )
-    pdf = archived_pdf(db, invoice.id)
-    if pdf:  # bokföringsunderlag
-        _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification.id)
+    link_underlag(db, invoice, verification.id)
     db.add(
         InvoicePayment(
             invoice_id=invoice.id,
@@ -262,16 +293,62 @@ def copy_attachments_to_verification(
         .all()
     )
     for link in links:
-        db.add(
-            AttachmentLink(
-                attachment_id=link.attachment_id,
-                entity_type=EntityType.VERIFICATION,
-                entity_id=verification_id,
-                role=AttachmentRole.ORIGINAL,
-                sort_order=link.sort_order,
-            )
-        )
+        link_to_verification(db, link, verification_id)
+
+
+def link_to_verification(db: Session, link: AttachmentLink, verification_id: int) -> None:
+    """Put what is linked to an invoice or an expense on a verification too, unless it is already there."""
+    on_verification = {
+        "attachment_id": link.attachment_id,
+        "entity_type": EntityType.VERIFICATION,
+        "entity_id": verification_id,
+    }
+    if db.query(AttachmentLink.id).filter_by(**on_verification).first() is None:
+        db.add(AttachmentLink(**on_verification, role=AttachmentRole.ORIGINAL, sort_order=link.sort_order))
     db.flush()
+
+
+def link_underlag(db: Session, invoice: Invoice | SupplierInvoice, verification_id: int) -> None:
+    """Put the invoice itself on a verification that books it: our own PDF, or the files from the supplier."""
+    if isinstance(invoice, SupplierInvoice):
+        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification_id)
+    elif pdf := archived_pdf(db, invoice.id):
+        _link_archived_pdf(db, pdf, EntityType.VERIFICATION, verification_id)
+
+
+def verifications_with_underlag(invoice: Invoice | SupplierInvoice) -> set[int]:
+    """The verifications that the documents of an invoice belong to: the one that books the invoice, and with the
+    cash method its payments."""
+    ids = {invoice.invoice_verification_id}
+    if invoice.company.accounting_basis == AccountingBasis.CASH:
+        ids |= {payment.verification_id for payment in invoice.payments}
+    return ids - {None}
+
+
+def removal_refused(db: Session, link: AttachmentLink, verification_ids: Iterable[int | None]) -> str | None:
+    """Why a file cannot be removed from what these verifications book, as a text for the user. None if it can.
+
+    Underlag is räkenskapsinformation and stays once the period is locked. Adding is still allowed then.
+    """
+    if link.role == AttachmentRole.ARCHIVED_PDF:
+        return "Det här är fakturan som den skickades till kunden. Den är underlag i bokföringen och kan inte tas bort."
+    for verification in db.query(Verification).filter(Verification.id.in_(set(verification_ids) - {None})):
+        if verification.fiscal_year.is_closed:
+            return "Räkenskapsåret är stängt. Då kan underlag inte tas bort."
+        through = ledger_service.locked_through(db, verification.company_id)
+        if through and verification.transaction_date <= through:
+            return (
+                f"Bokföringen är låst till och med {through}. Underlag i en låst period kan inte tas bort, men du kan "
+                "lägga till rätt fil bredvid. Måste filen bort kan en administratör flytta låset bakåt."
+            )
+    return None
+
+
+def unlink(db: Session, link: AttachmentLink, verification_ids: Iterable[int | None]) -> None:
+    refused = removal_refused(db, link, verification_ids)
+    if refused:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
+    db.delete(link)
 
 
 def find_duplicate_supplier_invoice(db: Session, supplier: Supplier, invoice_number: str) -> SupplierInvoice | None:
@@ -366,7 +443,7 @@ def register_supplier_invoice(db: Session, invoice: SupplierInvoice) -> Verifica
     if invoice.company.accounting_basis == AccountingBasis.ACCRUAL:
         verification = create_supplier_invoice_verification(db, invoice)
         invoice.invoice_verification_id = verification.id
-        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification.id)
+        link_underlag(db, invoice, verification.id)
     invoice.status = InvoiceStatus.ISSUED
     db.flush()
     return verification
@@ -383,7 +460,7 @@ def pay_supplier_invoice(db: Session, invoice: SupplierInvoice, payment: MarkPai
         db, invoice, payment.paid_date, amount, payment.bank_account_id, basis
     )
     if basis == AccountingBasis.CASH:
-        copy_attachments_to_verification(db, EntityType.SUPPLIER_INVOICE, invoice.id, verification.id)
+        link_underlag(db, invoice, verification.id)
     db.add(
         SupplierInvoicePayment(
             supplier_invoice_id=invoice.id,

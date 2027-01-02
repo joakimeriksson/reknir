@@ -90,6 +90,9 @@ Forms accept optional `pendingAttachmentIds` prop. If provided, uses controlled 
 ### Single JSX Tree
 DraggableModal renders one JSX tree for all layouts. Children stay mounted when switching between floating/split-view.
 
+### Messages and questions
+Use `showMessage(title, text)` from `useToast()` for a message that the user has to act on, such as why an invoice was not booked. It stays until it is closed. `showToast` is for short confirmations. For questions, use `SimpleDialog`, not `window.confirm` or `alert`. With `tone` and `icon` it gets a coloured header: `danger` (red) only before something is removed for good, `info` (blue) for other messages. Without them the header is white, as in `PaymentDialog`. `RemoveAttachmentDialog` uses both tones.
+
 ## Files
 
 | Component | File | Responsibility |
@@ -99,4 +102,6 @@ DraggableModal renders one JSX tree for all layouts. Children stay mounted when 
 | Modal | `components/DraggableModal.tsx` | Layout modes, drag/resize |
 | Preview | `components/AttachmentPreviewPanel.tsx` | Preview UI, zoom/pan |
 | Manager | `components/AttachmentManager.tsx` | Upload, list, select existing |
+| Remove | `components/RemoveAttachmentDialog.tsx` | Asks before a file is removed, or says why it cannot be |
+| Dialog | `components/SimpleDialog.tsx` | Base for messages, questions and small forms |
 | Form | `components/forms/VerificationForm.tsx` | Form fields, passes callbacks |

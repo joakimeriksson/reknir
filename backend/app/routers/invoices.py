@@ -261,7 +261,8 @@ async def cancel_invoice(
 
     Can only cancel invoices that are:
     - In DRAFT status (no accounting impact)
-    - In ISSUED status with UNPAID payment status
+    - In ISSUED status with UNPAID payment status. If the invoice is booked, its verification
+      is reversed with a new verification dated today
 
     Cannot cancel invoices that have received payments - these should be credited instead.
     """
@@ -272,19 +273,7 @@ async def cancel_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status == InvoiceStatus.CANCELLED:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already cancelled")
-
-    if invoice.payment_status != PaymentStatus.UNPAID:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot cancel invoice with payments. Create a credit note instead.",
-        )
-
-    # TODO: If invoice was ISSUED with accounting entries (accrual method),
-    # we should create reversing entries. For now, just mark as cancelled.
-    invoice.status = InvoiceStatus.CANCELLED
-
+    invoicing_service.cancel(db, invoice, current_user)
     db.commit()
     db.refresh(invoice)
 
@@ -295,7 +284,7 @@ async def cancel_invoice(
 async def delete_invoice(
     invoice_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
-    """Delete an invoice (only if draft or cancelled)"""
+    """Delete an invoice (only a draft)"""
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Invoice {invoice_id} not found")
@@ -303,8 +292,11 @@ async def delete_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status not in [InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only delete draft or cancelled invoices")
+    if invoice.status != InvoiceStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bara utkast kan raderas. En makulerad faktura ligger kvar, så att numret inte används igen.",
+        )
 
     db.delete(invoice)
     db.commit()
@@ -414,6 +406,7 @@ async def list_invoice_attachments(
         .all()
     )
 
+    verifications = invoicing_service.verifications_with_underlag(invoice)
     result = []
     for link in links:
         attachment = db.query(Attachment).filter(Attachment.id == link.attachment_id).first()
@@ -429,6 +422,7 @@ async def list_invoice_attachments(
                     role=link.role,
                     sort_order=link.sort_order,
                     created_at=attachment.created_at,
+                    removal_refused=invoicing_service.removal_refused(db, link, verifications),
                 )
             )
 
@@ -477,13 +471,6 @@ async def unlink_attachment(
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not linked to this invoice")
 
-    # ARCHIVED_PDF is ALWAYS immutable (Swedish bookkeeping law)
-    if link.role == AttachmentRole.ARCHIVED_PDF:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot remove archived invoice PDF (bookkeeping law)",
-        )
-
-    db.delete(link)
+    invoicing_service.unlink(db, link, invoicing_service.verifications_with_underlag(invoice))
     db.commit()
     return None

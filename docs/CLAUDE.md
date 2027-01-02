@@ -76,6 +76,11 @@ Under onboarding när ett företag skapas:
      - Konteringsmallar skapas: `POST /api/companies/{id}/seed-templates`
    - **NEJ**: Inga konton skapas, användaren lägger till egna konton senare
 
+Ett företag som skapas senare (Systeminställningar) får samma fråga när dess första räkenskapsår skapas i inställningarna
+(`components/settings/ImportBasDialog.tsx`). Sidan Kontoplan har en knapp så länge det valda året saknar konton: den kopierar
+kontoplanen från året före, eller importerar BAS om det inte finns något att kopiera. Alla tre använder `importBasChart` i
+`utils/basChart.ts`. Standardkonton och konteringsmallar gäller hela företaget, så de som redan finns ändras inte.
+
 **Viktigt**: Alla konton i första räkenskapsåret skapas med `fiscal_year_id` satt till det nya räkenskapsårets ID.
 
 #### Skapa nytt räkenskapsår (Efterföljande år)
@@ -83,7 +88,7 @@ Under onboarding när ett företag skapas:
 När ett nytt räkenskapsår skapas i Settings:
 1. Användaren skapar räkenskapsåret: `POST /api/fiscal-years/`
 2. **Automatiskt**: Frontend anropar `POST /api/fiscal-years/{new_fy_id}/copy-chart-of-accounts`
-   (`fiscal_year_service.copy_chart_of_accounts`)
+   (`fiscal_year_service.copy_chart_of_accounts`). Finns inget att kopiera frågar Reknir om BAS-kontoplanen ska importeras
    - Backend tar närmast föregående räkenskapsår (eller `source_fiscal_year_id`); det nya året måste sakna konton
    - Alla konton kopieras från föregående år till det nya året
    - Varje konto får ett nytt `id` men behåller samma `account_number` och `sru_code`
@@ -203,12 +208,17 @@ Kredit: 26xx Utgående moms          [Moms per momssats]
 Debet:  1930 Bankkonto              [Belopp]
 Kredit: 1510 Kundfordringar         [Belopp]
 ```
+Betalar kunden mer än det som är kvar bokförs hela beloppet på 1930. Det som är för mycket hamnar på 2420, utan moms och
+med båda metoderna. En för stor betalning till en leverantör hamnar på 1680 (`split_payment` i `invoice_service.py`).
+Beloppet måste vara större än noll. Rutan i gränssnittet är `components/PaymentDialog.tsx`, överallt.
 
 **API Endpoints:**
 - `POST /api/invoices/` - Skapa faktura
 - `GET /api/invoices/{id}` - Hämta faktura
 - `POST /api/invoices/{id}/send` - Färdigställ och bokför (skickar inget till kunden)
 - `POST /api/invoices/{id}/mark-paid` - Markera betald
+- `POST /api/invoices/{id}/cancel` - Makulera en obetald faktura. Är den bokförd vänds verifikationen med en ny,
+  daterad i dag (`invoicing_service.cancel`, gäller även leverantörsfakturor)
 - `GET /api/invoices/{id}/pdf` - Ladda ner PDF
 
 **Routes:**
@@ -241,6 +251,7 @@ Kredit: 1930 Bankkonto              [Belopp]
 - `GET /api/supplier-invoices/{id}` - Hämta faktura
 - `POST /api/supplier-invoices/{id}/register` - Bokför
 - `POST /api/supplier-invoices/{id}/mark-paid` - Markera betald
+- `POST /api/supplier-invoices/{id}/cancel` - Makulera, som för kundfakturor
 - `POST /api/supplier-invoices/{id}/attachments` - Länka befintlig bilaga
 - `GET /api/supplier-invoices/{id}/attachments` - Lista bilagor
 - `DELETE /api/supplier-invoices/{id}/attachments/{attachment_id}` - Ta bort bilaga-länk
@@ -623,7 +634,7 @@ Sedan händer följande:
 - Till sist kontrolleras att nästa års IB är lika med årets UB.
 
 **Kontantmetoden:** obetalda kund- och leverantörsfakturor bokförs per faktura på årets sista dag. Det görs
-med en åtgärd i steg 1. Momsen hör till årets sista momsperiod, så det ska göras före den sista
+med en åtgärd i steg 1. Saknas ett standardkonto som behövs bokförs ingenting, som för andra fakturor. Momsen hör till årets sista momsperiod, så det ska göras före den sista
 momsdeklarationen. När fakturan betalas nästa år bokförs betalningen mot 1510/2440, eftersom fakturan redan
 är bokförd.
 
@@ -719,6 +730,11 @@ Systemet använder default accounts för automatisk bokföring:
 - `REVENUE_0` - Intäkt utan moms (3100)
 - `EXPENSE_DEFAULT` - Standardkostnad (6570)
 
+Fakturor bokförs aldrig utan ett konto som behövs. Är inget standardkonto valt, eller saknas det valda kontot i årets
+kontoplan, bokförs ingenting och användaren får veta vad som ska väljas (`require_default_account`). Reknir lägger inte
+till kontot själv. En fakturaverifikation där debet och kredit skiljer sig vägras också (`_balance` i `invoice_service.py`).
+Ett `BookingError` blir svar 400 med texten till användaren.
+
 ## Arbetsflöden
 
 ### Workflow 1: Färdigställ kundfaktura
@@ -779,8 +795,8 @@ Systemet använder default accounts för automatisk bokföring:
 
 ### `/backend/app/services/default_account_service.py`
 - `get_default_account()` - Hämta standardkonto
-- `get_revenue_account_for_vat_rate()` - Hämta intäktskonto för momssats
-- `get_vat_outgoing_account_for_rate()` - Hämta utgående momskonto
+- `require_default_account()` - Samma, men `BookingError` med en förklaring om kontot saknas
+- `require_revenue_account()`, `require_vat_outgoing_account()` - Intäktskonto och utgående momskonto för momssatsen
 
 ### `/backend/app/services/backup_service.py`
 - `create_backup()` - Skapar systembackup (.tar.gz): pg_dump, alla uppladdade filer och manifest med checksummor
@@ -897,6 +913,13 @@ docker compose exec backend alembic revision --autogenerate -m "beskrivning"
 Systemet använder en generell attachment-hantering för alla typer av bilagor:
 - Hanteras via `/api/attachments/` endpoints
 - Kan länkas till verifikationer, leverantörsfakturor, utlägg, räkenskapsår etc.
+- Det som är länkat till en leverantörsfaktura eller ett utlägg länkas också till verifikationen, både när den bokförs (även i bokslutet) och
+  när en fil läggs till efteråt (`copy_attachments_to_verification` och `link_to_verification` i `invoicing_service.py`).
+  Tas filen bort från utlägget eller fakturan ligger den kvar på verifikationen
+- Är verifikationen i en låst period (eller ett stängt år) går filen inte att ta bort, varken från verifikationen eller från
+  utlägget eller fakturan. Att lägga till går i en låst period. Den egna fakturans PDF (`ARCHIVED_PDF`) går aldrig att ta bort.
+  Reglerna finns i `removal_refused` i `invoicing_service.py`, och listan över bilagor har med svaret (`removal_refused`),
+  så att rutan (`components/RemoveAttachmentDialog.tsx`) kan säga varför i stället för att fråga
 - Format: JPG, JPEG, PNG, PDF, GIF
 - Unika filnamn: UUID
 
@@ -928,6 +951,7 @@ Systemet använder en generell attachment-hantering för alla typer av bilagor:
 ### Fakturor
 - ❌ Kan inte redigera efter att den är betald
 - ✅ Kan redigera innan betalning
+- ❌ Bara utkast kan raderas. Makulerade fakturor ligger kvar, så att numret inte används igen
 
 ### Utlägg
 - ❌ Kan inte redigera efter bokföring (har verification_id)

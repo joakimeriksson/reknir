@@ -17,7 +17,7 @@ export interface ApiErrorResponse {
  * Extracts error message from API error response
  * Handles both Pydantic validation errors (array of objects) and simple string errors
  */
-export function getErrorMessage(err: unknown, fallback: string = 'Ett fel uppstod'): string {
+export function getErrorMessage(err: unknown, fallback: string = 'Något gick fel. Försök igen om en stund.'): string {
   const error = err as ApiErrorResponse
   const detail = error.response?.data?.detail
 

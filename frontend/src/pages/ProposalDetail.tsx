@@ -99,7 +99,7 @@ function Posting({ lines }: { lines: ProposalLine[] }) {
 /** One proposal: why, what would be booked and what it is based on. A person changes, approves or rejects it. */
 export default function ProposalDetail({ onDecided }: { onDecided: () => void }) {
   const id = Number(useParams().proposalId)
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const { companies, selectedCompany, setSelectedCompany } = useCompany()
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -158,7 +158,7 @@ export default function ProposalDetail({ onDecided }: { onDecided: () => void })
   const pending = status === 'pending'
   const many = preview.steps.length > 1
 
-  const decide = async (action: () => Promise<{ data: Proposal }>, done: string) => {
+  const decide = async (action: () => Promise<{ data: Proposal }>, done: string, failed: string) => {
     setBusy(true)
     try {
       setProposal((await action()).data)
@@ -166,7 +166,7 @@ export default function ProposalDetail({ onDecided }: { onDecided: () => void })
       showToast(done)
       onDecided()
     } catch (err) {
-      showToast(getErrorMessage(err, 'Det gick inte'), 'error')
+      showMessage(failed, getErrorMessage(err))
       // somebody else has decided, or the books have changed: show how it is now
       if ((err as ApiErrorResponse).response?.status !== undefined) load()
     } finally {
@@ -393,7 +393,7 @@ export default function ProposalDetail({ onDecided }: { onDecided: () => void })
               <button
                 type="button"
                 onClick={() =>
-                  decide(() => proposalApi.approve(id, preview.fingerprint), 'Förslaget är godkänt och bokfört')
+                  decide(() => proposalApi.approve(id, preview.fingerprint), 'Förslaget är godkänt och bokfört', 'Förslaget kunde inte godkännas')
                 }
                 disabled={busy || !!preview.problem}
                 className="btn btn-primary flex-1 md:flex-none whitespace-nowrap"
@@ -423,7 +423,7 @@ export default function ProposalDetail({ onDecided }: { onDecided: () => void })
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => decide(() => proposalApi.reject(id, note.trim() || undefined), 'Förslaget är avslaget')}
+                onClick={() => decide(() => proposalApi.reject(id, note.trim() || undefined), 'Förslaget är avslaget', 'Förslaget kunde inte avslås')}
                 className="btn btn-danger"
               >
                 Avslå

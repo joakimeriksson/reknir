@@ -4,6 +4,7 @@ import { authService } from '@/services/authService'
 import { useAuth } from '@/contexts/AuthContext'
 import { CheckCircle, Building2, Calendar, BookOpen, UserPlus } from 'lucide-react'
 import { AccountingBasis, CompanyForm, VATReportingPeriod } from '@/types'
+import { importBasChart } from '@/utils/basChart'
 import { COMPANY_FORM_LABELS, suggestCompanyForm } from '@/utils/companyForm'
 
 type SetupStep = 'admin-user' | 'company' | 'fiscal-year' | 'chart-of-accounts' | 'complete'
@@ -176,18 +177,7 @@ export default function Setup() {
 
     try {
       if (choice) {
-        // Seed BAS accounts for this fiscal year
-        await companyApi.seedBas(companyId!, fiscalYearId!)
-
-        // Initialize default accounts
-        await companyApi.initializeDefaults(companyId!, fiscalYearId!)
-
-        // Seed posting templates
-        try {
-          await companyApi.seedTemplates(companyId!)
-        } catch {
-          console.warn('Failed to seed posting templates, but continuing...')
-        }
+        await importBasChart(companyId!, fiscalYearId!)
       }
 
       setCurrentStep('complete')
@@ -651,7 +641,7 @@ export default function Setup() {
                     <ul className="text-sm text-gray-600 space-y-1">
                       <li>• Inga konton skapas</li>
                       <li>• Du lägger in konton själv</li>
-                      <li>• Kan importera BAS senare i inställningar</li>
+                      <li>• Kan importera BAS senare på sidan Kontoplan</li>
                     </ul>
                   </div>
                 </div>

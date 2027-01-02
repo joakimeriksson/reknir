@@ -425,7 +425,10 @@ def test_payment_limits(db_session, desk):
     d.approve(d.propose("supplier_invoice", supplier_invoice()))
     pay = {"invoice_kind": "supplier", "invoice_id": db_session.query(SupplierInvoice).one().id}
     pay |= {"payment_date": "2025-06-30"}
-    assert "återstår bara 3 000,00 kr" in d.propose("payment", {**pay, "amount": 3001}, expect=400)
+    too_much = d.propose("payment", {**pay, "amount": 3001})
+    warning = " ".join(c["text"] for c in too_much["preview"]["checks"] if not c["ok"])
+    assert "återstår bara 3 000,00 kr" in warning and "1,00 kr som är för mycket" in warning and "1680" in warning
+    d.act(too_much, "reject", {"note": "Fel belopp"})
     part = d.propose("payment", {**pay, "amount": 1000})
     assert "återstår 2 000,00 kr" in " ".join(part["preview"]["notes"])
     assert f"Förslag {part['id']} gäller redan" in d.propose("payment", pay, expect=400)

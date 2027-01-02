@@ -28,4 +28,4 @@ Lägg det med `propose_customer_invoice`: kund, fakturadatum, förfallodatum (ku
 När förslaget godkänns får fakturan ett nummer och kan inte ändras. Blir något fel ska den krediteras. Reknir skickar den inte: användaren laddar ner den som PDF under Fakturor och skickar den till kunden.
 
 ## När kunden har betalat
-Hitta fakturan med `search_invoices(kind="customer", status="unpaid")` och jämför beloppet med `left_to_pay`. Lägg det med `propose_payment` och dagen pengarna kom in. Har kunden betalat för mycket eller för lite: säg hur mycket det skiljer och fråga varför.
+Hitta fakturan med `search_invoices(kind="customer", status="unpaid")` och jämför beloppet med `left_to_pay`. Lägg det med `propose_payment` och dagen pengarna kom in. Har kunden betalat för mycket eller för lite: säg hur mycket det skiljer och fråga varför. Ange beloppet som faktiskt kom in: det som är för mycket bokför Reknir som en skuld till kunden på 2420.

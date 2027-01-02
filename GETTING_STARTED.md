@@ -78,7 +78,7 @@ Choose one option:
   - Creates standard posting templates
 - **"No, skip"**
   - Start with empty chart
-  - Import BAS later via Settings
+  - Import BAS later on the Kontoplan page
 
 #### Step 5: Confirmation
 - Review your setup

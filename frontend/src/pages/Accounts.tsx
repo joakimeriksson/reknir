@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Edit2, Save, X, FileText, Trash2, Plus } from 'lucide-react'
+import { BookOpen, Edit2, Save, X, FileText, Trash2, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { accountApi, defaultAccountApi, companyApi, postingTemplateApi } from '@/services/api'
+import { accountApi, defaultAccountApi, companyApi, fiscalYearApi, postingTemplateApi } from '@/services/api'
 import type { Account, DefaultAccount, PostingTemplate } from '@/types'
 import api from '@/services/api'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalYear } from '@/contexts/FiscalYearContext'
 import FiscalYearSelector from '@/components/FiscalYearSelector'
 import { useToast } from '@/contexts/ToastContext'
+import { importBasChart } from '@/utils/basChart'
+import { getErrorMessage } from '@/utils/errors'
 
 const DEFAULT_ACCOUNT_LABELS: Record<string, string> = {
   revenue_25: 'Försäljning 25% moms',
@@ -27,8 +29,8 @@ const DEFAULT_ACCOUNT_LABELS: Record<string, string> = {
 
 export default function Accounts() {
   const { selectedCompany } = useCompany()
-  const { showToast } = useToast()
-  const { selectedFiscalYear } = useFiscalYear()
+  const { showToast, showMessage } = useToast()
+  const { fiscalYears, selectedFiscalYear, loadFiscalYears, loading: loadingFiscalYears } = useFiscalYear()
   const [accounts, setAccounts] = useState<Account[]>([])
   const [loading, setLoading] = useState(true)
   const [filterType, setFilterType] = useState<string>('all')
@@ -72,6 +74,7 @@ export default function Accounts() {
 
   const loadAccounts = async () => {
     if (!selectedCompany || !selectedFiscalYear) {
+      setAccounts([]) // not those of the company that was chosen before
       setLoading(false)
       return
     }
@@ -114,6 +117,32 @@ export default function Accounts() {
     } catch (error) {
       console.error('Failed to load BAS accounts:', error)
       showToast('Kunde inte ladda BAS-konton', 'error')
+    }
+  }
+
+  // The year whose accounts an empty year continues with, so that the balances follow
+  const yearBefore = selectedFiscalYear
+    ? fiscalYears
+        .filter((fy) => fy.end_date < selectedFiscalYear.start_date)
+        .sort((a, b) => b.end_date.localeCompare(a.end_date))[0]
+    : undefined
+  const copyFrom = yearBefore?.account_count ? yearBefore : undefined
+
+  const handleFillEmptyYear = async () => {
+    if (!selectedCompany || !selectedFiscalYear) return
+
+    try {
+      setLoading(true)
+      const count = copyFrom
+        ? (await fiscalYearApi.copyChartOfAccounts(selectedFiscalYear.id)).data.accounts_copied
+        : await importBasChart(selectedCompany.id, selectedFiscalYear.id)
+      showToast(`${count} konton är inlagda i ${selectedFiscalYear.label}`, 'success')
+      await Promise.all([loadAccounts(), loadDefaultAccounts(), loadTemplates(), loadFiscalYears(selectedCompany.id)])
+    } catch (error) {
+      console.error('Failed to fill the chart of accounts:', error)
+      showMessage('Kontoplanen lades inte in', getErrorMessage(error))
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -387,7 +416,7 @@ export default function Accounts() {
         <div>
           <h1 className="text-3xl font-bold mb-4">Kontoplan</h1>
           <p className="text-gray-600">
-            BAS 2024 kontoplan med {accounts.length} konton
+            {accounts.length > 0 ? `BAS 2024 kontoplan med ${accounts.length} konton` : 'Inga konton'}
           </p>
         </div>
         <FiscalYearSelector />
@@ -478,6 +507,41 @@ export default function Accounts() {
             </div>
           )}
 
+          {accounts.length === 0 ? (
+            <div className="card py-12 text-center">
+              <BookOpen className="mx-auto mb-4 h-12 w-12 text-gray-400" />
+              {selectedFiscalYear ? (
+                <>
+                  <h2 className="text-lg font-semibold text-gray-900">
+                    Räkenskapsåret {selectedFiscalYear.label} har ingen kontoplan
+                  </h2>
+                  {!selectedFiscalYear.is_closed && (
+                    <>
+                      <p className="mx-auto mb-6 mt-2 max-w-xl text-gray-600">
+                        {copyFrom
+                          ? `Kontona i ${copyFrom.label} kan kopieras hit. Saldona följer med som ingående balanser.`
+                          : 'Börja med de vanligaste kontona i BAS 2024. Standardkonton och konteringsmallar läggs också in, om företaget inte redan har egna.'}
+                      </p>
+                      <button onClick={handleFillEmptyYear} className="btn btn-primary">
+                        {copyFrom ? `Kopiera kontoplanen från ${copyFrom.label}` : 'Importera BAS-kontoplan'}
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
+                !loadingFiscalYears && (
+                  <p className="text-gray-600">
+                    Företaget har inget räkenskapsår. Skapa ett under{' '}
+                    <Link to="/settings" className="text-primary-700 underline">
+                      Företagsinställningar
+                    </Link>
+                    , på fliken Räkenskapsår.
+                  </p>
+                )
+              )}
+            </div>
+          ) : (
+            <>
           {/* Filters */}
       <div className="card mb-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -768,6 +832,8 @@ export default function Accounts() {
           </div>
         </div>
       )}
+            </>
+          )}
         </>
       )}
 

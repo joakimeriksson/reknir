@@ -490,7 +490,6 @@ export default function SupplierInvoiceForm({
               title: 'Bilagor',
               emptyState: 'Inga bilagor',
               uploadButton: 'Ladda upp',
-              deleteConfirm: (f) => `Ta bort ${f}?`,
             }}
             onUpload={async (file) => {
               const res = await attachmentApi.upload(companyId, file)

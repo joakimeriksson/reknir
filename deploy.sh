@@ -51,7 +51,7 @@ if [ ! -f .env ]; then
 fi
 
 # Create required directories
-mkdir -p backups receipts invoices
+mkdir -p uploads backups
 echo "✓ Created required directories"
 
 # Pull latest code (optional)
@@ -62,63 +62,54 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo "✓ Pulled latest code"
 fi
 
-# Build and start services
+# Build first, so that what is running keeps running if the build fails
+# Compose file and profiles are selected by COMPOSE_FILE/COMPOSE_PROFILES in .env
+echo ""
+echo "Building..."
+docker compose build --no-cache
+
 echo ""
 echo "Starting services..."
-# Compose file and profiles are selected by COMPOSE_FILE/COMPOSE_PROFILES in .env
-docker compose down 2>/dev/null || true
-docker compose build --no-cache
+docker compose down
+# The backend does not run as root, and the directories may belong to another user
+docker compose run --rm --no-deps --user root backend chown -R reknir:reknir /app/uploads /backups
 docker compose up -d
 
-echo ""
-echo "Waiting for services to start..."
-sleep 10
+# Ask through the port on this server (NGINX_PORT), the way a browser or a reverse proxy does
+ADDRESS="http://$(docker compose port nginx 80 | head -n 1 | sed 's/^0\.0\.0\.0:/localhost:/')"
 
-# Check if services are running
+# The backend answers when the database migrations are done. nginx answers /health by itself, so it says nothing here.
 echo ""
-echo "Checking services..."
+echo "Waiting for Reknir to answer at $ADDRESS (up to 3 minutes)..."
+BACKEND=""
+FRONTEND=""
+for _ in $(seq 90); do
+    curl -sf -o /dev/null "$ADDRESS/docs" && BACKEND=ok
+    curl -sf -o /dev/null "$ADDRESS/" && FRONTEND=ok
+    [ -n "$BACKEND" ] && [ -n "$FRONTEND" ] && break
+    sleep 2
+done
+
+echo ""
 docker compose ps
-
-# Run database migrations
-echo ""
-echo "Running database migrations..."
-docker exec reknir-backend alembic upgrade head || {
-    echo "⚠️  Migration failed. Check backend logs:"
-    echo "   docker compose logs backend"
-}
-
-# Test local endpoints
-echo ""
-echo "Testing endpoints..."
-if curl -s http://localhost/health > /dev/null; then
-    echo "✓ Health check OK"
-else
-    echo "✗ Health check failed"
-fi
-
-if curl -s http://localhost/api/docs > /dev/null; then
-    echo "✓ API docs accessible"
-else
-    echo "✗ API docs not accessible"
-fi
-
-if curl -s http://localhost/ > /dev/null; then
-    echo "✓ Frontend accessible"
-else
-    echo "✗ Frontend not accessible"
-fi
 
 echo ""
 echo "=================================="
 echo "Deployment Status"
 echo "=================================="
 echo ""
-echo "✓ Services deployed successfully!"
+if [ -z "$BACKEND" ] || [ -z "$FRONTEND" ]; then
+    [ -n "$BACKEND" ] || echo "✗ The backend does not answer. See why: docker compose logs backend"
+    [ -n "$FRONTEND" ] || echo "✗ The frontend does not answer. See why: docker compose logs frontend nginx"
+    echo ""
+    echo "Reknir is NOT running as it should."
+    exit 1
+fi
+echo "✓ Reknir is running and answers at $ADDRESS"
 echo ""
-echo "Next steps:"
-echo "1. Setup Cloudflare Tunnel (see docs/DEPLOYMENT.md)"
-echo "2. Configure DNS to point to your tunnel"
-echo "3. Access your application at https://your-domain.com"
+echo "If this is a new installation:"
+echo "1. Set up your reverse proxy or Cloudflare Tunnel (see docs/DEPLOYMENT.md)"
+echo "2. Open the address you chose as APP_URL in .env"
 echo ""
 echo "Useful commands:"
 echo "  - View logs:    docker compose logs -f"

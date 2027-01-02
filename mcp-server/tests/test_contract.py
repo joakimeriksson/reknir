@@ -733,7 +733,10 @@ def test_propose_customer_invoice(claude, approve):
 
 def test_propose_payment(world, claude):
     payment = {"kind": "customer", "invoice_id": world["sold"]["id"], "payment_date": day()}
-    assert "återstår bara" in claude("propose_payment", refused=True, amount=5000, **payment)
+    too_much = claude("propose_payment", amount=5000, **payment)
+    assert booked(too_much["steps"][-1]) == [("1930", 5000.0), ("1510", -1000.0), ("2420", -4000.0)]
+    assert "för mycket" in " ".join(too_much["warnings"])
+    claude("withdraw_proposal", proposal_id=too_much["proposal_id"], note="Fel belopp")
     proposal = claude("propose_payment", **payment)
     assert booked(proposal["steps"][-1]) == [("1930", 1000.0), ("1510", -1000.0)]
     assert "gäller redan samma faktura" in claude("propose_payment", refused=True, amount=10, **payment)

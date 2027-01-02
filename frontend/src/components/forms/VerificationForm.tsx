@@ -366,7 +366,6 @@ export default function VerificationForm({
             emptyState: 'Inga bilagor valda',
             uploadButton: 'Ladda upp',
             addMoreButton: 'Lägg till fler',
-            deleteConfirm: (filename) => `Ta bort ${filename}?`,
           }}
           onUpload={async (file) => {
             const response = await attachmentApi.upload(companyId, file)

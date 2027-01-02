@@ -25,7 +25,7 @@ function plural(n: number, one: string, many: string) {
 export default function ChecksStep({ overview, onBack, onNext, onChanged }: Props) {
   const fyId = overview.fiscal_year.id
   const navigate = useNavigate()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const [data, setData] = useState<ClosingChecks | null>(null)
   const [busy, setBusy] = useState(false)
   const [willCorrectVat, setWillCorrectVat] = useState(false)
@@ -44,7 +44,7 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
     load()
   }, [load])
 
-  const run = async (action: () => Promise<unknown>, success: string) => {
+  const run = async (action: () => Promise<unknown>, success: string, failed?: string) => {
     setBusy(true)
     try {
       await action()
@@ -52,7 +52,8 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
       await load()
       onChanged()
     } catch (err) {
-      showToast(getErrorMessage(err, 'Något gick fel'), 'error')
+      if (failed) showMessage(failed, getErrorMessage(err))
+      else showToast(getErrorMessage(err), 'error')
     } finally {
       setBusy(false)
     }
@@ -236,7 +237,13 @@ export default function ChecksStep({ overview, onBack, onNext, onChanged }: Prop
           <button
             type="button"
             disabled={busy || (vatAlreadyDeclared && !willCorrectVat)}
-            onClick={() => run(() => yearEndApi.bookCashCutoff(fyId, vatAlreadyDeclared && willCorrectVat), 'De obetalda fakturorna är bokförda')}
+            onClick={() =>
+              run(
+                () => yearEndApi.bookCashCutoff(fyId, vatAlreadyDeclared && willCorrectVat),
+                'De obetalda fakturorna är bokförda',
+                'De obetalda fakturorna kunde inte bokföras'
+              )
+            }
             className="btn btn-primary min-h-[44px]"
           >
             Bokför obetalda fakturor

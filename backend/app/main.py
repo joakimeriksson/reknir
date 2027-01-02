@@ -37,7 +37,7 @@ from app.routers import (
     year_end_closing,
 )
 from app.services.backup_scheduler import backup_scheduler_loop
-from app.services.ledger_service import PeriodLockedError
+from app.services.ledger_service import BookingError, PeriodLockedError
 
 
 @asynccontextmanager
@@ -126,6 +126,11 @@ app.include_router(audit.router, prefix="/api/audit-log", tags=["audit"])
 @app.exception_handler(PeriodLockedError)
 async def _period_locked(request, exc: PeriodLockedError):
     return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
+@app.exception_handler(BookingError)
+async def _cannot_be_booked(request, exc: BookingError):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
 # AI assistant

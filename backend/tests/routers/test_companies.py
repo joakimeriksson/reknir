@@ -9,6 +9,10 @@ Covers:
 - Org number validation and uniqueness
 """
 
+from app.models.account import Account
+from app.models.default_account import DefaultAccount, DefaultAccountType
+from app.models.posting_template import PostingTemplate
+
 
 class TestCreateCompany:
     """Tests for POST /api/companies/"""
@@ -566,3 +570,44 @@ class TestVATSettings:
             )
             assert response.status_code == 201
             assert response.json()["vat_reporting_period"] == period
+
+
+class TestImportBasChart:
+    """Tests for POST /api/companies/{id}/seed-bas and seed-templates, which a company can use for any empty year."""
+
+    def call(self, client, headers, company, path):
+        response = client.post(f"/api/companies/{company.id}/{path}", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def test_default_accounts_already_chosen_stay(self, client, db_session, factory, test_user, auth_headers):
+        company = factory.create_company(user=test_user)
+        first, second = factory.create_fiscal_year(company, 2026), factory.create_fiscal_year(company, 2025)
+        self.call(client, auth_headers, company, f"seed-bas?fiscal_year_id={first.id}")
+
+        accounts = db_session.query(Account).filter(Account.fiscal_year_id == first.id)
+        own = accounts.filter(Account.account_number == 3002).one()
+        defaults = db_session.query(DefaultAccount).filter(DefaultAccount.company_id == company.id)
+        defaults.filter(DefaultAccount.account_type == DefaultAccountType.REVENUE_25).one().account_id = own.id
+        db_session.commit()
+        before = {d.account_type: d.account_id for d in defaults}
+
+        self.call(client, auth_headers, company, f"seed-bas?fiscal_year_id={second.id}")
+        db_session.expire_all()
+        assert {d.account_type: d.account_id for d in defaults} == before
+
+    def test_posting_templates_have_their_lines_when_the_first_year_is_empty(
+        self, client, db_session, factory, test_user, auth_headers, monkeypatch
+    ):
+        # The real ones are in database/, which is not in the image that the tests run in
+        line = {"account_number": 1930, "formula": "{total}", "description": "Bank", "sort_order": 0}
+        names = {"name": "Hyra", "description": "Hyra", "default_series": "A", "default_journal_text": "Hyra"}
+        monkeypatch.setattr("app.cli.load_posting_templates", lambda: [{**names, "lines": [line]}])
+
+        company = factory.create_company(user=test_user)
+        factory.create_fiscal_year(company, 2025)
+        second = factory.create_fiscal_year(company, 2026)
+        self.call(client, auth_headers, company, f"seed-bas?fiscal_year_id={second.id}")
+        self.call(client, auth_headers, company, "seed-templates")
+        template = db_session.query(PostingTemplate).filter(PostingTemplate.company_id == company.id).one()
+        assert [line.account_number for line in template.template_lines] == [1930]

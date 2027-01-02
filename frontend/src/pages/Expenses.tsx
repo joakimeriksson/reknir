@@ -10,6 +10,7 @@ import FiscalYearSelector from '@/components/FiscalYearSelector'
 import { useDropZone } from '@/hooks/useDropZone'
 import { useSortableTable } from '@/hooks/useSortableTable'
 import SortableHeader from '@/components/SortableHeader'
+import RemoveAttachmentDialog from '@/components/RemoveAttachmentDialog'
 import { useToast } from '@/contexts/ToastContext'
 import { useAIForm } from '@/contexts/AIFormContext'
 
@@ -99,12 +100,13 @@ function ReceiptDropZone({
 
 export default function Expenses() {
   const navigate = useNavigate()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const { selectedCompany } = useCompany()
   const { selectedFiscalYear } = useFiscalYear()
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [expenseAttachments, setExpenseAttachments] = useState<Record<number, EntityAttachment[]>>({})
+  const [receiptToRemove, setReceiptToRemove] = useState<{ expenseId: number; attachment: EntityAttachment } | null>(null)
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
@@ -315,7 +317,7 @@ export default function Expenses() {
     const bankAccount = accounts.find(a => a.account_number === 1930)
 
     if (!bankAccount) {
-      showToast('Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.', 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', 'Bankkonto 1930 hittades inte. Lägg till konto 1930 (Företagskonto/Bankgiro) först.')
       return
     }
 
@@ -325,7 +327,7 @@ export default function Expenses() {
       showToast('Utlägget har markerats som utbetalt och en verifikation har skapats', 'success')
     } catch (error) {
       console.error('Failed to mark expense as paid:', error)
-      showToast(`Kunde inte markera utlägget som utbetalat: ${getErrorMessage(error, 'Unknown error')}`, 'error')
+      showMessage('Utlägget kunde inte markeras som utbetalt', getErrorMessage(error))
     }
   }
 
@@ -336,7 +338,7 @@ export default function Expenses() {
     )
 
     if (liabilityAccounts.length === 0) {
-      showToast('Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.', 'error')
+      showMessage('Utlägget kunde inte bokföras', 'Inget skuldkonto hittades (t.ex. 2890). Lägg till ett konto för anställdas utlägg först.')
       return
     }
 
@@ -364,7 +366,7 @@ export default function Expenses() {
       showToast('Utlägget har bokförts och en verifikation har skapats', 'success')
     } catch (error) {
       console.error('Failed to book expense:', error)
-      showToast(`Kunde inte bokföra utlägget: ${getErrorMessage(error, 'Unknown error')}`, 'error')
+      showMessage('Utlägget kunde inte bokföras', getErrorMessage(error))
     }
   }
 
@@ -397,16 +399,9 @@ export default function Expenses() {
     }
   }
 
-  const handleDeleteReceipt = async (expenseId: number, attachment: EntityAttachment) => {
-    if (!confirm('Är du säker på att du vill ta bort kvittot?')) return
-
-    try {
-      await expenseApi.unlinkAttachment(expenseId, attachment.attachment_id)
-      await loadExpenses()
-    } catch (error) {
-      console.error('Failed to delete receipt:', error)
-      showToast('Kunde inte ta bort kvittot', 'error')
-    }
+  const removeReceipt = async (expenseId: number, attachment: EntityAttachment) => {
+    await expenseApi.unlinkAttachment(expenseId, attachment.attachment_id)
+    loadExpenses()
   }
 
   const getStatusBadge = (status: ExpenseStatus) => {
@@ -586,7 +581,7 @@ export default function Expenses() {
                         attachment={expenseAttachments[expense.id]?.[0]}
                         onUpload={(file) => handleFileUpload(expense.id, file)}
                         onDownload={() => handleDownloadReceipt(expenseAttachments[expense.id][0])}
-                        onDelete={() => handleDeleteReceipt(expense.id, expenseAttachments[expense.id][0])}
+                        onDelete={() => setReceiptToRemove({ expenseId: expense.id, attachment: expenseAttachments[expense.id][0] })}
                         disabled={selectedFiscalYear?.is_closed ?? true}
                       />
                     </td>
@@ -859,6 +854,15 @@ export default function Expenses() {
             </div>
           </div>
         </div>
+      )}
+
+      {receiptToRemove && (
+        <RemoveAttachmentDialog
+          attachment={receiptToRemove.attachment}
+          title="Ta bort kvitto"
+          onRemove={() => removeReceipt(receiptToRemove.expenseId, receiptToRemove.attachment)}
+          onClose={() => setReceiptToRemove(null)}
+        />
       )}
     </div>
   )

@@ -100,9 +100,8 @@ export default function CompanyFormFields({ form: companyForm, onChange: setComp
             </p>
           </div>
           <div>
-            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1" htmlFor="company-form">
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="company-form">
               Bolagsform *
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">Ny</span>
             </label>
             <select
               id="company-form"
@@ -243,7 +242,7 @@ export default function CompanyFormFields({ form: companyForm, onChange: setComp
               onChange={(e) => setCompanyForm({ ...companyForm, accounting_basis: e.target.value as AccountingBasis })}
               className="w-full px-3 py-2 border border-gray-300 rounded-md"
             >
-              <option value="accrual">Bokföringsmässiga grunder</option>
+              <option value="accrual">Fakturametoden</option>
               <option value="cash">Kontantmetoden</option>
             </select>
           </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { companyApi, sie4Api, accountApi, fiscalYearApi, postingTemplateApi, backupApi, attachmentApi, yearEndApi } from '@/services/api'
 import type { Account, FiscalYear, PostingTemplate, PostingTemplateLine, Attachment, YearClosingStatus } from '@/types'
@@ -8,6 +8,7 @@ import SIE4ImportModal from '@/components/SIE4ImportModal'
 import PeriodLockPanel from '@/components/compliance/PeriodLockPanel'
 import AuditHistory from '@/components/compliance/AuditHistory'
 import CompanyFormFields, { emptyCompanyForm, formatCompanyError } from '@/components/settings/CompanyFormFields'
+import ImportBasDialog from '@/components/settings/ImportBasDialog'
 import { companyFormLabel } from '@/utils/companyForm'
 import SettingsTabs from '@/components/settings/SettingsTabs'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -31,7 +32,7 @@ const COMPANY_TABS: { id: CompanyTab; label: string }[] = [
 
 export default function SettingsPage() {
   const { selectedCompany, setSelectedCompany, loadCompanies } = useCompany()
-  const { showToast } = useToast()
+  const { showToast, showMessage } = useToast()
   const { selectedFiscalYear, setSelectedFiscalYear, loadFiscalYears } = useFiscalYear()
   const navigate = useNavigate()
   const [closingStatuses, setClosingStatuses] = useState<Record<number, YearClosingStatus>>({})
@@ -51,6 +52,7 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(false)
   const [activeTab, setActiveTab] = useState<CompanyTab>('company')
   const [showCreateFiscalYear, setShowCreateFiscalYear] = useState(false)
+  const [yearWithoutAccounts, setYearWithoutAccounts] = useState<FiscalYear | null>(null)
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [logoUrl, setLogoUrl] = useState<string | null>(null)
   const [showSIE4ImportModal, setShowSIE4ImportModal] = useState(false)
@@ -417,6 +419,8 @@ export default function SettingsPage() {
     }
   }
 
+  const closeImportBas = useCallback(() => setYearWithoutAccounts(null), [])
+
   const handleCreateFiscalYear = async () => {
     if (!selectedCompany) return
 
@@ -438,22 +442,26 @@ export default function SettingsPage() {
         is_closed: false,
       })
 
-      const newFiscalYearId = createResponse.data.id
-
       // Step 2: Copy chart of accounts from previous fiscal year
       // This automatically finds the most recent previous fiscal year
-      showToast('Räkenskapsår skapat! Kopierar kontoplan från föregående år...', 'success')
-
       try {
-        const copyResponse = await fiscalYearApi.copyChartOfAccounts(newFiscalYearId)
+        const copyResponse = await fiscalYearApi.copyChartOfAccounts(createResponse.data.id)
         showToast(`Räkenskapsår och kontoplan skapade! ${copyResponse.data.accounts_copied} konton kopierade från ${copyResponse.data.source_fiscal_year_label}.`, 'success')
       } catch (copyError: any) {
-        console.error('Failed to copy chart of accounts:', copyError)
-        const errorDetail = copyError.response?.data?.detail || 'Kunde inte kopiera kontoplan'
-        showToast(`Räkenskapsår skapat, men ${errorDetail}. Du kan importera BAS-kontoplan manuellt i fliken "Import".`, 'error')
+        if ([400, 404].includes(copyError.response?.status)) {
+          // No earlier year, or one without accounts: nothing to copy
+          showToast(`Räkenskapsåret ${createResponse.data.label} är skapat`, 'success')
+          setYearWithoutAccounts(createResponse.data)
+        } else {
+          console.error('Failed to copy chart of accounts:', copyError)
+          showMessage(
+            'Räkenskapsåret saknar konton',
+            `Räkenskapsåret ${createResponse.data.label} är skapat, men kontoplanen kunde inte kopieras. Försök igen på sidan Kontoplan.`
+          )
+        }
       }
 
-      await loadData()
+      await Promise.all([loadData(), loadFiscalYears(selectedCompany.id)])
       setShowCreateFiscalYear(false)
       // Reset to next year defaults after creating
       setTimeout(() => {
@@ -899,7 +907,7 @@ export default function SettingsPage() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Bokföringsmetod</label>
                   <p className="text-gray-900">
-                    {selectedCompany.accounting_basis === 'accrual' ? 'Bokföringsmässiga grunder' : 'Kontantmetoden'}
+                    {selectedCompany.accounting_basis === 'accrual' ? 'Fakturametoden' : 'Kontantmetoden'}
                   </p>
                 </div>
                 {selectedCompany.is_vat_registered && (
@@ -2018,6 +2026,17 @@ export default function SettingsPage() {
         />
       )}
 
+      {yearWithoutAccounts && (
+        <ImportBasDialog
+          fiscalYear={yearWithoutAccounts}
+          onClose={closeImportBas}
+          onImported={() => {
+            closeImportBas()
+            loadData()
+            loadFiscalYears(yearWithoutAccounts.company_id)
+          }}
+        />
+      )}
     </div>
   )
 }

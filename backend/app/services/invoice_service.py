@@ -10,12 +10,13 @@ from app.models.fiscal_year import FiscalYear
 from app.models.invoice import Invoice, SupplierInvoice, SupplierInvoiceLine
 from app.models.verification import TransactionLine, Verification
 from app.services import default_account_service, ledger_service, reverse_charge
+from app.services.ledger_service import BookingError
 
 
 def get_fiscal_year_for_date(db: Session, company_id: int, transaction_date: date) -> FiscalYear:
     """
     Get the fiscal year for a given transaction date.
-    Raises ValueError if no fiscal year is found.
+    Raises BookingError if no fiscal year is found.
     """
     fiscal_year = (
         db.query(FiscalYear)
@@ -28,8 +29,9 @@ def get_fiscal_year_for_date(db: Session, company_id: int, transaction_date: dat
     )
 
     if not fiscal_year:
-        raise ValueError(
-            f"No fiscal year found for date {transaction_date}. Please create a fiscal year that includes this date."
+        raise BookingError(
+            f"Inget är bokfört. Det finns inget räkenskapsår för {transaction_date}. Lägg till det under "
+            "Företagsinställningar, Räkenskapsår."
         )
 
     return fiscal_year
@@ -80,12 +82,9 @@ def _purchase_account(
     number = reverse_charge.purchase_account(invoice.vat_type, line.vat_rate)
     if number:
         return account_service.ensure_account(db, invoice.company_id, fiscal_year.id, number)
-    account = default_account_service.get_default_account(
-        db, invoice.company_id, fiscal_year.id, DefaultAccountType.EXPENSE_DEFAULT
+    return default_account_service.require_default_account(
+        db, invoice.company_id, fiscal_year, DefaultAccountType.EXPENSE_DEFAULT
     )
-    if not account:
-        raise ValueError("Standardkonto för kostnader saknas. Välj ett konto på raden eller ange ett standardkonto.")
-    return account
 
 
 def _book_reverse_charge(
@@ -114,16 +113,61 @@ def _book_reverse_charge(
         account.current_balance = Decimal(account.current_balance or 0) + amount
 
 
-def _settle_rounding(db: Session, verification: Verification) -> None:
-    """Put the öre left by rounding each line on the largest revenue or cost line,
-    so that the verification balances."""
+# Where the part of a payment goes that is more than what is left on the invoice
+OVERPAID_BY_CUSTOMER = 2420  # we owe it to the customer
+OVERPAID_TO_SUPPLIER = 1680  # the supplier owes it to us
+
+
+def split_payment(invoice: Invoice | SupplierInvoice, amount: Decimal) -> tuple[Decimal, Decimal]:
+    """A payment as what settles the invoice and what is too much."""
+    settled = min(amount, invoice.total_amount - (invoice.paid_amount or Decimal("0")))
+    return settled, amount - settled
+
+
+def _book_overpayment(
+    db: Session, verification: Verification, fiscal_year: FiscalYear, number: int, debit: Decimal, credit: Decimal
+) -> None:
+    """The part that is too much. It is neither a sale nor a cost, so it has no VAT."""
+    from app.services import account_service
+
+    if not debit and not credit:
+        return
+    account = account_service.ensure_account(db, fiscal_year.company_id, fiscal_year.id, number)
+    db.add(
+        TransactionLine(
+            verification_id=verification.id,
+            account_id=account.id,
+            debit=debit,
+            credit=credit,
+            description="Betalt för mycket",
+        )
+    )
+    account.current_balance = Decimal(account.current_balance or 0) + debit - credit
+
+
+# Accounts whose amount is given by something else: receivables, payables, bank and VAT
+GIVEN_AMOUNTS = {15, 16, 19, 24, 26}
+
+
+def _balance(db: Session, verification: Verification) -> None:
+    """Put the öre left by rounding each line on the largest revenue or cost line, or on what was
+    bought when that is an asset. Refuse a verification that still does not balance."""
     db.flush()
     lines = db.query(TransactionLine).filter(TransactionLine.verification_id == verification.id).all()
-    difference = sum((Decimal(line.debit) - Decimal(line.credit) for line in lines), Decimal("0"))
-    result_lines = [line for line in lines if line.account.account_number >= 3000]
-    if not difference or abs(difference) >= 1 or not result_lines:
+    debit, credit = (
+        sum((Decimal(getattr(line, side)) for line in lines), Decimal("0")) for side in ("debit", "credit")
+    )
+    difference = debit - credit
+    if not difference:
         return
-    line = max(result_lines, key=lambda row: abs(Decimal(row.debit) - Decimal(row.credit)))
+    adjustable = [line for line in lines if line.account.account_number >= 3000] or [
+        line for line in lines if line.account.account_number // 100 not in GIVEN_AMOUNTS
+    ]
+    if abs(difference) >= 1 or not adjustable:
+        raise BookingError(
+            f"Inget är bokfört. Verifikationen går inte ihop: debet är {debit:.2f} kr och kredit {credit:.2f} kr."
+        )
+    line = max(adjustable, key=lambda row: abs(Decimal(row.debit) - Decimal(row.credit)))
     if line.credit:
         line.credit = Decimal(line.credit) + difference
     else:
@@ -163,14 +207,9 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
     db.flush()
 
     # Debit: Customer receivables
-    receivables_account = default_account_service.get_default_account(
-        db, invoice.company_id, fiscal_year.id, DefaultAccountType.ACCOUNTS_RECEIVABLE
+    receivables_account = default_account_service.require_default_account(
+        db, invoice.company_id, fiscal_year, DefaultAccountType.ACCOUNTS_RECEIVABLE
     )
-
-    if not receivables_account:
-        raise ValueError(
-            "Default accounts receivable account not configured. Please configure default accounts or import BAS accounts."
-        )
 
     debit_line = TransactionLine(
         verification_id=verification.id,
@@ -191,14 +230,9 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
             account = _account_in_year(db, line.account_id, fiscal_year)
         else:
             # Get default revenue account based on VAT rate
-            account = default_account_service.get_revenue_account_for_vat_rate(
-                db, invoice.company_id, fiscal_year.id, line.vat_rate
+            account = default_account_service.require_revenue_account(
+                db, invoice.company_id, fiscal_year, line.vat_rate
             )
-
-            if not account:
-                raise ValueError(
-                    f"Default revenue account for VAT rate {line.vat_rate}% not configured. Please configure default accounts or import BAS accounts."
-                )
 
         credit_line = TransactionLine(
             verification_id=verification.id,
@@ -219,22 +253,21 @@ def create_invoice_verification(db: Session, invoice: Invoice, description: str 
 
     # Credit: VAT accounts
     for vat_rate, vat_amount in vat_by_rate.items():
-        vat_account = default_account_service.get_vat_outgoing_account_for_rate(
-            db, invoice.company_id, fiscal_year.id, Decimal(str(vat_rate))
+        vat_account = default_account_service.require_vat_outgoing_account(
+            db, invoice.company_id, fiscal_year, Decimal(str(vat_rate))
         )
 
-        if vat_account:
-            vat_line = TransactionLine(
-                verification_id=verification.id,
-                account_id=vat_account.id,
-                debit=Decimal("0"),
-                credit=vat_amount,
-                description=f"Utgående moms {int(vat_rate)}%",
-            )
-            db.add(vat_line)
-            vat_account.current_balance -= vat_amount
+        vat_line = TransactionLine(
+            verification_id=verification.id,
+            account_id=vat_account.id,
+            debit=Decimal("0"),
+            credit=vat_amount,
+            description=f"Utgående moms {int(vat_rate)}%",
+        )
+        db.add(vat_line)
+        vat_account.current_balance -= vat_amount
 
-    _settle_rounding(db, verification)
+    _balance(db, verification)
     db.flush()
     db.refresh(verification)
     return verification
@@ -259,11 +292,14 @@ def create_invoice_payment_verification(
         Debit:  1930 Bank account
         Credit: 3xxx Revenue accounts (proportional per line)
         Credit: 26xx VAT outgoing accounts (proportional by VAT rate)
+
+    What is more than the rest of the invoice is credited to 2420, with both methods.
     """
 
     # Get fiscal year for payment date
     fiscal_year = get_fiscal_year_for_date(db, invoice.company_id, paid_date)
     ledger_service.assert_period_open(db, invoice.company_id, paid_date)
+    settled, too_much = split_payment(invoice, paid_amount)
 
     from app.routers.verifications import get_next_verification_number
 
@@ -297,7 +333,9 @@ def create_invoice_payment_verification(
         bank_account = _account_in_year(db, bank_account_id, fiscal_year)
 
     if not bank_account:
-        raise ValueError("Bank account not found")
+        raise BookingError(
+            f"Inget är bokfört. Konto 1930 finns inte i kontoplanen för {fiscal_year.label}. Välj ett annat bankkonto."
+        )
 
     debit_line = TransactionLine(
         verification_id=verification.id,
@@ -314,7 +352,7 @@ def create_invoice_payment_verification(
     # and their later payment only clears the receivable.
     if accounting_basis == AccountingBasis.CASH and invoice.invoice_verification_id is None:
         # Cash method: Credit revenue and VAT accounts (proportionally for partial payments)
-        payment_ratio = paid_amount / invoice.total_amount
+        payment_ratio = settled / invoice.total_amount
         vat_by_rate: dict[float, Decimal] = {}
 
         for line in invoice.invoice_lines:
@@ -324,11 +362,9 @@ def create_invoice_payment_verification(
             if line.account_id:
                 account = _account_in_year(db, line.account_id, fiscal_year)
             else:
-                account = default_account_service.get_revenue_account_for_vat_rate(
-                    db, invoice.company_id, fiscal_year.id, line.vat_rate
+                account = default_account_service.require_revenue_account(
+                    db, invoice.company_id, fiscal_year, line.vat_rate
                 )
-                if not account:
-                    raise ValueError(f"Default revenue account for VAT rate {line.vat_rate}% not configured.")
 
             credit_line = TransactionLine(
                 verification_id=verification.id,
@@ -350,39 +386,36 @@ def create_invoice_payment_verification(
 
         # Credit: VAT outgoing accounts
         for vat_rate, vat_amount in vat_by_rate.items():
-            vat_account = default_account_service.get_vat_outgoing_account_for_rate(
-                db, invoice.company_id, fiscal_year.id, Decimal(str(vat_rate))
+            vat_account = default_account_service.require_vat_outgoing_account(
+                db, invoice.company_id, fiscal_year, Decimal(str(vat_rate))
             )
-            if vat_account:
-                vat_line = TransactionLine(
-                    verification_id=verification.id,
-                    account_id=vat_account.id,
-                    debit=Decimal("0"),
-                    credit=vat_amount,
-                    description=f"Utgående moms {int(vat_rate)}%",
-                )
-                db.add(vat_line)
-                vat_account.current_balance -= vat_amount
+            vat_line = TransactionLine(
+                verification_id=verification.id,
+                account_id=vat_account.id,
+                debit=Decimal("0"),
+                credit=vat_amount,
+                description=f"Utgående moms {int(vat_rate)}%",
+            )
+            db.add(vat_line)
+            vat_account.current_balance -= vat_amount
     else:
         # Accrual method: Credit customer receivables
-        receivables_account = default_account_service.get_default_account(
-            db, invoice.company_id, fiscal_year.id, DefaultAccountType.ACCOUNTS_RECEIVABLE
+        receivables_account = default_account_service.require_default_account(
+            db, invoice.company_id, fiscal_year, DefaultAccountType.ACCOUNTS_RECEIVABLE
         )
-
-        if not receivables_account:
-            raise ValueError("Default accounts receivable account not configured.")
 
         credit_line = TransactionLine(
             verification_id=verification.id,
             account_id=receivables_account.id,
             debit=Decimal("0"),
-            credit=paid_amount,
+            credit=settled,
             description=f"Betalning faktura {invoice.invoice_number}",
         )
         db.add(credit_line)
-        receivables_account.current_balance -= paid_amount
+        receivables_account.current_balance -= settled
 
-    _settle_rounding(db, verification)
+    _book_overpayment(db, verification, fiscal_year, OVERPAID_BY_CUSTOMER, Decimal("0"), too_much)
+    _balance(db, verification)
     db.flush()
     db.refresh(verification)
     return verification
@@ -445,32 +478,26 @@ def create_supplier_invoice_verification(
     if total_vat > 0:
         # Use 25% incoming VAT account as default for now
         # TODO: Track VAT by rate in supplier invoices too
-        vat_account = default_account_service.get_default_account(
-            db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.VAT_INCOMING_25
+        vat_account = default_account_service.require_default_account(
+            db, supplier_invoice.company_id, fiscal_year, DefaultAccountType.VAT_INCOMING_25
         )
 
-        if vat_account:
-            vat_line = TransactionLine(
-                verification_id=verification.id,
-                account_id=vat_account.id,
-                debit=total_vat,
-                credit=Decimal("0"),
-                description="Ingående moms",
-            )
-            db.add(vat_line)
-            vat_account.current_balance += total_vat
+        vat_line = TransactionLine(
+            verification_id=verification.id,
+            account_id=vat_account.id,
+            debit=total_vat,
+            credit=Decimal("0"),
+            description="Ingående moms",
+        )
+        db.add(vat_line)
+        vat_account.current_balance += total_vat
 
     _book_reverse_charge(db, verification, supplier_invoice, fiscal_year, purchases)
 
     # Credit: Accounts payable
-    payables_account = default_account_service.get_default_account(
-        db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.ACCOUNTS_PAYABLE
+    payables_account = default_account_service.require_default_account(
+        db, supplier_invoice.company_id, fiscal_year, DefaultAccountType.ACCOUNTS_PAYABLE
     )
-
-    if not payables_account:
-        raise ValueError(
-            "Default accounts payable account not configured. Please configure default accounts or import BAS accounts."
-        )
 
     credit_line = TransactionLine(
         verification_id=verification.id,
@@ -482,7 +509,7 @@ def create_supplier_invoice_verification(
     db.add(credit_line)
     payables_account.current_balance -= supplier_invoice.total_amount
 
-    _settle_rounding(db, verification)
+    _balance(db, verification)
     db.flush()
     db.refresh(verification)
     return verification
@@ -507,11 +534,14 @@ def create_supplier_invoice_payment_verification(
         Debit:  6xxx Expense accounts (proportional per line)
         Debit:  2640 Input VAT (proportional)
         Credit: 1930 Bank account
+
+    What is more than the rest of the invoice is debited to 1680, with both methods.
     """
 
     # Get fiscal year for payment date
     fiscal_year = get_fiscal_year_for_date(db, supplier_invoice.company_id, paid_date)
     ledger_service.assert_period_open(db, supplier_invoice.company_id, paid_date)
+    settled, too_much = split_payment(supplier_invoice, paid_amount)
 
     from app.routers.verifications import get_next_verification_number
 
@@ -532,7 +562,7 @@ def create_supplier_invoice_payment_verification(
     # As for customer invoices: one booked in the year-end closing is paid against the payable
     if accounting_basis == AccountingBasis.CASH and supplier_invoice.invoice_verification_id is None:
         # Cash method: Debit expense and VAT accounts (proportionally for partial payments)
-        payment_ratio = paid_amount / supplier_invoice.total_amount
+        payment_ratio = settled / supplier_invoice.total_amount
         total_proportional_vat = Decimal("0")
         purchases: list[tuple[int, Decimal, Decimal]] = []
 
@@ -558,39 +588,35 @@ def create_supplier_invoice_payment_verification(
         # Debit: Input VAT (proportional)
         if total_proportional_vat > 0:
             # TODO: Track VAT by rate in supplier invoices too
-            vat_account = default_account_service.get_default_account(
-                db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.VAT_INCOMING_25
+            vat_account = default_account_service.require_default_account(
+                db, supplier_invoice.company_id, fiscal_year, DefaultAccountType.VAT_INCOMING_25
             )
-            if vat_account:
-                vat_line = TransactionLine(
-                    verification_id=verification.id,
-                    account_id=vat_account.id,
-                    debit=total_proportional_vat,
-                    credit=Decimal("0"),
-                    description="Ingående moms",
-                )
-                db.add(vat_line)
-                vat_account.current_balance += total_proportional_vat
+            vat_line = TransactionLine(
+                verification_id=verification.id,
+                account_id=vat_account.id,
+                debit=total_proportional_vat,
+                credit=Decimal("0"),
+                description="Ingående moms",
+            )
+            db.add(vat_line)
+            vat_account.current_balance += total_proportional_vat
 
         _book_reverse_charge(db, verification, supplier_invoice, fiscal_year, purchases)
     else:
         # Accrual method: Debit accounts payable
-        payables_account = default_account_service.get_default_account(
-            db, supplier_invoice.company_id, fiscal_year.id, DefaultAccountType.ACCOUNTS_PAYABLE
+        payables_account = default_account_service.require_default_account(
+            db, supplier_invoice.company_id, fiscal_year, DefaultAccountType.ACCOUNTS_PAYABLE
         )
-
-        if not payables_account:
-            raise ValueError("Default accounts payable account not configured.")
 
         debit_line = TransactionLine(
             verification_id=verification.id,
             account_id=payables_account.id,
-            debit=paid_amount,
+            debit=settled,
             credit=Decimal("0"),
             description=f"Betalning faktura {supplier_invoice.supplier_invoice_number}",
         )
         db.add(debit_line)
-        payables_account.current_balance += paid_amount
+        payables_account.current_balance += settled
 
     # Credit: Bank account (same for both methods)
     if not bank_account_id:
@@ -608,7 +634,9 @@ def create_supplier_invoice_payment_verification(
         bank_account = _account_in_year(db, bank_account_id, fiscal_year)
 
     if not bank_account:
-        raise ValueError("Bank account not found")
+        raise BookingError(
+            f"Inget är bokfört. Konto 1930 finns inte i kontoplanen för {fiscal_year.label}. Välj ett annat bankkonto."
+        )
 
     credit_line = TransactionLine(
         verification_id=verification.id,
@@ -620,7 +648,8 @@ def create_supplier_invoice_payment_verification(
     db.add(credit_line)
     bank_account.current_balance -= paid_amount
 
-    _settle_rounding(db, verification)
+    _book_overpayment(db, verification, fiscal_year, OVERPAID_TO_SUPPLIER, too_much, Decimal("0"))
+    _balance(db, verification)
     db.flush()
     db.refresh(verification)
     return verification

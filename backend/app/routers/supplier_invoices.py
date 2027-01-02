@@ -224,7 +224,8 @@ async def cancel_supplier_invoice(
 
     Can only cancel invoices that are:
     - In DRAFT status (no accounting impact)
-    - In ISSUED status with UNPAID payment status
+    - In ISSUED status with UNPAID payment status. If the invoice is booked, its verification
+      is reversed with a new verification dated today
 
     Cannot cancel invoices that have received payments.
     """
@@ -235,19 +236,7 @@ async def cancel_supplier_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status == InvoiceStatus.CANCELLED:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already cancelled")
-
-    if invoice.payment_status != PaymentStatus.UNPAID:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot cancel invoice with payments.",
-        )
-
-    # TODO: If invoice was ISSUED with accounting entries (accrual method),
-    # we should create reversing entries. For now, just mark as cancelled.
-    invoice.status = InvoiceStatus.CANCELLED
-
+    invoicing_service.cancel(db, invoice, current_user)
     db.commit()
     db.refresh(invoice)
 
@@ -258,7 +247,7 @@ async def cancel_supplier_invoice(
 async def delete_supplier_invoice(
     invoice_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
-    """Delete a supplier invoice (only if draft or cancelled)"""
+    """Delete a supplier invoice (only a draft)"""
     invoice = db.query(SupplierInvoice).filter(SupplierInvoice.id == invoice_id).first()
     if not invoice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Supplier invoice {invoice_id} not found")
@@ -266,8 +255,11 @@ async def delete_supplier_invoice(
     # Verify user has access to this company
     await verify_company_access(invoice.company_id, current_user, db)
 
-    if invoice.status not in [InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only delete draft or cancelled invoices")
+    if invoice.status != InvoiceStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bara utkast kan raderas. En makulerad faktura ligger kvar, så att det syns vad som har bokförts.",
+        )
 
     db.delete(invoice)
     db.commit()
@@ -288,7 +280,8 @@ async def link_attachment(
 ):
     """Link an existing attachment to a supplier invoice"""
     # Get invoice
-    invoice = db.query(SupplierInvoice).filter(SupplierInvoice.id == invoice_id).first()
+    # Locked, so that the second of two quick clicks waits and finds the link of the first
+    invoice = db.query(SupplierInvoice).filter(SupplierInvoice.id == invoice_id).with_for_update().first()
     if not invoice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Supplier invoice {invoice_id} not found")
 
@@ -339,7 +332,7 @@ async def link_attachment(
         db.commit()
         db.refresh(existing_link)
         return EntityAttachmentItem(
-            id=existing_link.id,
+            link_id=existing_link.id,
             attachment_id=existing_link.attachment_id,
             role=existing_link.role,
             sort_order=existing_link.sort_order,
@@ -359,6 +352,8 @@ async def link_attachment(
         sort_order=link_data.sort_order,
     )
     db.add(link)
+    for verification_id in invoicing_service.verifications_with_underlag(invoice):  # already booked
+        invoicing_service.link_to_verification(db, link, verification_id)
     db.commit()
     db.refresh(link)
 
@@ -402,6 +397,7 @@ async def list_invoice_attachments(
         .all()
     )
 
+    verifications = invoicing_service.verifications_with_underlag(invoice)
     return [
         EntityAttachmentItem(
             link_id=link.id,
@@ -413,6 +409,7 @@ async def list_invoice_attachments(
             mime_type=attachment.mime_type,
             size_bytes=attachment.size_bytes,
             status=attachment.status,
+            removal_refused=invoicing_service.removal_refused(db, link, verifications),
         )
         for link, attachment in links
     ]
@@ -467,7 +464,7 @@ async def unlink_attachment(
             detail=f"Attachment {attachment_id} is not linked to supplier invoice {invoice_id}",
         )
 
-    db.delete(link)
+    invoicing_service.unlink(db, link, invoicing_service.verifications_with_underlag(invoice))
     db.commit()
 
     return None
