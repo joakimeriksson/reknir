@@ -899,7 +899,7 @@ export default function SettingsPage() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Bokföringsmetod</label>
                   <p className="text-gray-900">
-                    {selectedCompany.accounting_basis === 'accrual' ? 'Bokföringsmässiga grunder' : 'Kontantmetoden'}
+                    {selectedCompany.accounting_basis === 'accrual' ? 'Fakturametoden' : 'Kontantmetoden'}
                   </p>
                 </div>
                 {selectedCompany.is_vat_registered && (
